@@ -12,6 +12,8 @@ importers:
         specifier: ^3.9.6
         version: 3.9.6
 
+  apps/web: {}
+
 packages:
 
   prettier@3.9.6:
