@@ -1,4 +1,5 @@
 import { PrismaClient, UserRole, WasteType, VanStatus, TruckStatus } from '@prisma/client';
+import bcrypt from 'bcryptjs';
 
 const prisma = new PrismaClient();
 
@@ -59,8 +60,8 @@ async function main() {
     },
   });
 
-  // 4. Create Users (Demo Users for all roles)
-  const passwordHash = '$2a$10$wE9K9W3kF1vO2iY4qR6b4e0gX7jH9kL1mN3p5q7r9t1u3v5w7x9y2'; // Demo hash for 'password123'
+  // 4. Create Users (Demo Users for all roles with valid bcrypt hash for 'password123')
+  const passwordHash = await bcrypt.hash('password123', 10);
 
   // Mayor
   const mayor = await prisma.user.create({

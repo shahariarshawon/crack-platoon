@@ -1,4 +1,4 @@
-import { PickupStatus, TruckStatus } from '@prisma/client';
+import { TruckRequestStatus, TruckStatus, TruckTripStatus } from '@prisma/client';
 import { ServerEventNames } from '@smart-waste/shared';
 import prisma from '../../db/prisma.js';
 import { AppError } from '../../utils/customError.js';
@@ -21,12 +21,12 @@ export class TrucksService {
       currentLocation: truck.landfill.name,
       drivingHoursUsed: 4.5,
       remainingDrivingHours: 3.5,
-      estimatedFuelLiters: 45, // Motorized heavy dump truck fuel
+      estimatedFuelLiters: 45,
       status: truck.status,
     }));
   }
 
-  public async getTruckRecommendations(truckRequestId?: string) {
+  public async getTruckRecommendations(_truckRequestId?: string) {
     const trucks = await prisma.truck.findMany({
       where: { status: TruckStatus.IDLE },
       include: { driver: true },
@@ -80,8 +80,9 @@ export class TrucksService {
           truckId: truck.id,
           stsId: truckRequest.stsId,
           landfillId: landfill.id,
+          truckRequestId: truckRequest.id,
           loadedKg: truckRequest.requestedKg,
-          status: TruckStatus.TRANSITING,
+          status: TruckTripStatus.ASSIGNED,
         },
       });
 
@@ -97,7 +98,11 @@ export class TrucksService {
       // 3. Update truck request status
       const updatedRequest = await tx.truckRequest.update({
         where: { id: input.truckRequestId },
-        data: { status: PickupStatus.IN_PROGRESS },
+        data: {
+          status: TruckRequestStatus.DISPATCHED,
+          assignedTruckId: truck.id,
+          assignedAt: new Date(),
+        },
       });
 
       // 4. Create Audit Log

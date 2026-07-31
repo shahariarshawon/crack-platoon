@@ -2,19 +2,27 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
-import type { CurrentUser } from '@/types/auth';
 import { LogOut, Settings, User as UserIcon } from 'lucide-react';
+import { useAuth } from '@/features/auth/components/AuthProvider';
 import { RoleBadge } from './RoleBadge';
 
 interface UserProfileMenuProps {
-  user: CurrentUser;
+  user: {
+    name: string;
+    email?: string;
+    phone?: string;
+    role: string;
+    avatarUrl?: string | null;
+    avatar?: string | null;
+    areaName?: string;
+    assignedAssetName?: string;
+  };
 }
 
 export const UserProfileMenu: React.FC<UserProfileMenuProps> = ({ user }) => {
   const [open, setOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
-  const router = useRouter();
+  const { logout } = useAuth();
 
   useEffect(() => {
     function handleClickOutside(e: MouseEvent) {
@@ -26,11 +34,9 @@ export const UserProfileMenu: React.FC<UserProfileMenuProps> = ({ user }) => {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  const handleLogout = () => {
-    // TODO: Connect to backend Express logout endpoint POST /api/v1/auth/logout
-    localStorage.removeItem('wasteflow_token');
-    localStorage.removeItem('wasteflow_user');
-    router.push('/login');
+  const handleLogout = async () => {
+    setOpen(false);
+    await logout();
   };
 
   const getInitials = (name: string) => {
@@ -42,6 +48,8 @@ export const UserProfileMenu: React.FC<UserProfileMenuProps> = ({ user }) => {
       .toUpperCase();
   };
 
+  const avatar = user.avatarUrl || user.avatar;
+
   return (
     <div ref={menuRef} className="relative">
       <button
@@ -51,15 +59,15 @@ export const UserProfileMenu: React.FC<UserProfileMenuProps> = ({ user }) => {
         aria-label="User menu"
         aria-expanded={open}
       >
-        {user.avatarUrl ? (
+        {avatar ? (
           <img
-            src={user.avatarUrl}
+            src={avatar}
             alt={user.name}
             className="h-8 w-8 rounded-full object-cover border border-slate-300"
           />
         ) : (
           <div className="flex h-8 w-8 items-center justify-center rounded-full bg-emerald-600 font-bold text-white text-xs">
-            {getInitials(user.name)}
+            {getInitials(user.name || 'User')}
           </div>
         )}
         <div className="hidden text-left md:block">
@@ -72,9 +80,9 @@ export const UserProfileMenu: React.FC<UserProfileMenuProps> = ({ user }) => {
         <div className="absolute right-0 mt-2 w-64 rounded-2xl border border-slate-200 bg-white p-2 shadow-xl z-50">
           <div className="border-b border-slate-100 p-3">
             <p className="font-bold text-slate-900 text-sm">{user.name}</p>
-            <p className="text-xs text-slate-500">{user.phone}</p>
+            {user.phone && <p className="text-xs text-slate-500">{user.phone}</p>}
             <div className="mt-2">
-              <RoleBadge role={user.role} />
+              <RoleBadge role={user.role as any} />
             </div>
             {user.assignedAssetName && (
               <p className="mt-1 text-[11px] font-medium text-emerald-800 bg-emerald-50 rounded px-2 py-0.5 inline-block">

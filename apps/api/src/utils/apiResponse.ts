@@ -1,11 +1,12 @@
 import type { Response } from 'express';
+import { ApiErrorCode, type ApiSuccess, type ApiFailure } from '@smart-waste/shared';
 
-export interface ApiResponseOptions<T> {
+export interface SendSuccessParams<T> {
   res: Response;
   statusCode?: number;
-  message: string;
-  data?: T;
-  meta?: Record<string, unknown>;
+  message?: string;
+  data: T;
+  meta?: ApiSuccess<T>['meta'];
 }
 
 export const sendSuccess = <T>({
@@ -14,24 +15,41 @@ export const sendSuccess = <T>({
   message,
   data,
   meta,
-}: ApiResponseOptions<T>) => {
-  return res.status(statusCode).json({
+}: SendSuccessParams<T>) => {
+  const payload: ApiSuccess<T> = {
     success: true,
-    message,
-    ...(data !== undefined && { data }),
-    ...(meta !== undefined && { meta }),
-  });
+    ...(message ? { message } : {}),
+    data,
+    ...(meta ? { meta } : {}),
+  };
+  return res.status(statusCode).json(payload);
 };
 
-export const sendError = (
-  res: Response,
+export interface SendErrorParams {
+  res: Response;
+  statusCode?: number;
+  message: string;
+  code?: string;
+  fieldErrors?: Record<string, string[]>;
+  details?: unknown;
+}
+
+export const sendError = ({
+  res,
   statusCode = 500,
-  message = 'An error occurred',
-  errors: unknown = null,
-) => {
-  return res.status(statusCode).json({
+  message = 'An unexpected error occurred',
+  code = ApiErrorCode.INTERNAL_SERVER_ERROR,
+  fieldErrors,
+  details,
+}: SendErrorParams) => {
+  const payload: ApiFailure = {
     success: false,
     message,
-    ...(errors !== null && errors !== undefined ? { errors } : {}),
-  });
+    error: {
+      code,
+      ...(fieldErrors ? { fieldErrors } : {}),
+      ...(details !== undefined && process.env.NODE_ENV !== 'production' ? { details } : {}),
+    },
+  };
+  return res.status(statusCode).json(payload);
 };

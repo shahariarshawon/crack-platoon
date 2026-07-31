@@ -45,14 +45,14 @@ export class ComplaintsService {
           category: input.category,
           description: input.description,
           areaId: user?.areaId || null,
-          status: ComplaintStatus.PENDING,
+          status: ComplaintStatus.SUBMITTED,
         },
       });
 
       await tx.complaintHistory.create({
         data: {
           complaintId: created.id,
-          status: ComplaintStatus.PENDING,
+          status: ComplaintStatus.SUBMITTED,
           comment: 'Complaint submitted by citizen',
           updatedById: userId,
         },

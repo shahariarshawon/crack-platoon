@@ -25,7 +25,7 @@ export async function socketAuthMiddleware(socket: Socket, next: (err?: Error) =
       return next(new Error('Authentication failed: token required'));
     }
 
-    const decoded = jwt.verify(token, env.JWT_SECRET) as { id: string };
+    const decoded = jwt.verify(token, env.JWT_ACCESS_SECRET) as { id: string };
 
     const user = await prisma.user.findUnique({
       where: { id: decoded.id },

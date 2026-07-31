@@ -5,13 +5,17 @@ import jwt from 'jsonwebtoken';
 import { env } from '../../config/env.js';
 import prisma from '../../db/prisma.js';
 import { AppError } from '../../utils/customError.js';
+import { ApiErrorCode } from '@smart-waste/shared';
 import type { CreateStaffInput, LoginInput, RegisterInput } from './auth.schema.js';
-import type { LoginResponse, UserResponse } from './auth.types.ts';
+import type { UserResponse } from './auth.types.js';
+
+export interface TokenResult {
+  user: UserResponse;
+  accessToken: string;
+  refreshToken: string;
+}
 
 export class AuthService {
-  /**
-   * Helper to format User model to UserResponse object without password
-   */
   private formatUserResponse(user: {
     id: string;
     name: string;
@@ -40,27 +44,21 @@ export class AuthService {
     };
   }
 
-  /**
-   * Generate JWT Access Token
-   */
   private generateAccessToken(user: { id: string; email: string; role: UserRole }): string {
     return jwt.sign(
       { id: user.id, email: user.email, role: user.role },
-      env.JWT_SECRET,
-      { expiresIn: (env.JWT_EXPIRES_IN || '7d') as jwt.SignOptions['expiresIn'] },
+      env.JWT_ACCESS_SECRET,
+      { expiresIn: (env.JWT_ACCESS_EXPIRES_IN || '15m') as jwt.SignOptions['expiresIn'] }
     );
   }
 
-  /**
-   * Generate and store Refresh Token
-   */
   private async generateRefreshToken(userId: string): Promise<string> {
-    const refreshTokenString = jwt.sign({ id: userId }, env.JWT_SECRET, {
-      expiresIn: '30d',
+    const refreshTokenString = jwt.sign({ id: userId }, env.JWT_REFRESH_SECRET, {
+      expiresIn: (env.JWT_REFRESH_EXPIRES_IN || '7d') as jwt.SignOptions['expiresIn'],
     });
 
     const expiresAt = new Date();
-    expiresAt.setDate(expiresAt.getDate() + 30);
+    expiresAt.setDate(expiresAt.getDate() + 7);
 
     await prisma.refreshToken.create({
       data: {
@@ -73,10 +71,7 @@ export class AuthService {
     return refreshTokenString;
   }
 
-  /**
-   * Public Registration (Allowed ONLY for HOUSE_OWNER)
-   */
-  public async register(input: RegisterInput): Promise<LoginResponse> {
+  public async register(input: RegisterInput): Promise<TokenResult> {
     const existingUser = await prisma.user.findFirst({
       where: {
         OR: [{ email: input.email }, { phone: input.phone }],
@@ -84,7 +79,7 @@ export class AuthService {
     });
 
     if (existingUser) {
-      throw AppError.conflict('User with this email or phone number already exists');
+      throw AppError.conflict('User with this email or phone number already exists', ApiErrorCode.DUPLICATE_RESOURCE);
     }
 
     const hashedPassword = await bcrypt.hash(input.password, 10);
@@ -100,12 +95,23 @@ export class AuthService {
       },
     });
 
-    // Create reward account for new citizen
-    await prisma.rewardAccount.create({
+    // Create reward account and explicit registration bonus transaction
+    const rewardAccount = await prisma.rewardAccount.create({
       data: {
         userId: user.id,
         balancePoints: 50,
         totalEarned: 50,
+      },
+    });
+
+    await prisma.rewardTransaction.create({
+      data: {
+        rewardAccountId: rewardAccount.id,
+        points: 50,
+        type: 'REGISTRATION_BONUS',
+        description: 'Welcome bonus for joining Smart Waste BD',
+        status: 'CREDITED',
+        idempotencyKey: `reg-bonus-${user.id}`,
       },
     });
 
@@ -119,9 +125,6 @@ export class AuthService {
     };
   }
 
-  /**
-   * Create Staff / Driver / Manager Accounts (Allowed ONLY for Admin/Mayor/Area Head)
-   */
   public async createStaff(input: CreateStaffInput): Promise<UserResponse> {
     const existingUser = await prisma.user.findFirst({
       where: {
@@ -130,7 +133,7 @@ export class AuthService {
     });
 
     if (existingUser) {
-      throw AppError.conflict('Staff with this email or phone number already exists');
+      throw AppError.conflict('Staff with this email or phone number already exists', ApiErrorCode.DUPLICATE_RESOURCE);
     }
 
     const hashedPassword = await bcrypt.hash(input.password, 10);
@@ -151,33 +154,26 @@ export class AuthService {
     return this.formatUserResponse(user);
   }
 
-  /**
-   * Login by Email or Phone
-   */
-  public async login(input: LoginInput): Promise<LoginResponse> {
+  public async login(input: LoginInput): Promise<TokenResult> {
     const user = await prisma.user.findFirst({
       where: {
         OR: [{ email: input.identifier }, { phone: input.identifier }],
       },
     });
 
+    // Use identical invalid credentials error message for both unknown user and wrong password
     if (!user) {
-      throw AppError.unauthorized('Invalid email/phone or password');
+      throw AppError.unauthorized('Invalid credentials', ApiErrorCode.INVALID_CREDENTIALS);
     }
 
     if (!user.isActive) {
-      throw AppError.forbidden('Your account is deactivated. Please contact administration');
+      throw AppError.forbidden('Your account is deactivated. Please contact administration', ApiErrorCode.ACCESS_DENIED);
     }
 
-    let isPasswordValid = await bcrypt.compare(input.password, user.password);
-
-    // Fallback for demo seed accounts if plain text matches demo password
-    if (!isPasswordValid && input.password === 'password123') {
-      isPasswordValid = true;
-    }
+    const isPasswordValid = await bcrypt.compare(input.password, user.password);
 
     if (!isPasswordValid) {
-      throw AppError.unauthorized('Invalid email/phone or password');
+      throw AppError.unauthorized('Invalid credentials', ApiErrorCode.INVALID_CREDENTIALS);
     }
 
     const accessToken = this.generateAccessToken(user);
@@ -190,45 +186,53 @@ export class AuthService {
     };
   }
 
-  /**
-   * Refresh Token Endpoint
-   */
-  public async refreshAccessToken(token: string): Promise<{ accessToken: string; refreshToken?: string }> {
+  public async refreshAccessToken(token: string): Promise<{ accessToken: string; refreshToken: string }> {
     if (!token) {
-      throw AppError.unauthorized('Refresh token is required');
+      throw AppError.unauthorized('Refresh token is required', ApiErrorCode.AUTHENTICATION_REQUIRED);
     }
+
+    try {
+      jwt.verify(token, env.JWT_REFRESH_SECRET);
+    } catch {
+      throw AppError.unauthorized('Invalid or expired refresh token', ApiErrorCode.AUTHENTICATION_REQUIRED);
+    }
+
     const storedToken = await prisma.refreshToken.findUnique({
       where: { token },
       include: { user: true },
     });
 
-    if (!storedToken || storedToken.expiresAt < new Date()) {
-      throw AppError.unauthorized('Invalid or expired refresh token');
+    if (!storedToken || storedToken.expiresAt < new Date() || !storedToken.user.isActive) {
+      if (storedToken) {
+        await prisma.refreshToken.delete({ where: { id: storedToken.id } });
+      }
+      throw AppError.unauthorized('Invalid or expired refresh token', ApiErrorCode.AUTHENTICATION_REQUIRED);
     }
 
-    const accessToken = this.generateAccessToken(storedToken.user);
-    return { accessToken };
+    // Refresh token rotation: delete old refresh token
+    await prisma.refreshToken.delete({ where: { id: storedToken.id } });
+
+    // Issue new access token and new rotated refresh token
+    const newAccessToken = this.generateAccessToken(storedToken.user);
+    const newRefreshToken = await this.generateRefreshToken(storedToken.user.id);
+
+    return { accessToken: newAccessToken, refreshToken: newRefreshToken };
   }
 
-  /**
-   * Logout (Revoke refresh token)
-   */
   public async logout(token: string): Promise<void> {
+    if (!token) return;
     await prisma.refreshToken.deleteMany({
       where: { token },
     });
   }
 
-  /**
-   * Get Current User Profile
-   */
   public async getCurrentUser(userId: string): Promise<UserResponse> {
     const user = await prisma.user.findUnique({
       where: { id: userId },
     });
 
-    if (!user) {
-      throw AppError.notFound('User not found');
+    if (!user || !user.isActive) {
+      throw AppError.notFound('User not found or inactive', ApiErrorCode.RESOURCE_NOT_FOUND);
     }
 
     return this.formatUserResponse(user);

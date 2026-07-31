@@ -1,5 +1,4 @@
-import { ComplaintStatus, PickupStatus, TruckStatus } from '@prisma/client';
-
+import { ComplaintStatus, PickupStatus, TruckRequestStatus, TruckStatus, TruckTripStatus } from '@prisma/client';
 import prisma from '../../db/prisma.js';
 
 export class DashboardService {
@@ -121,7 +120,7 @@ export class DashboardService {
 
     const activeTruckRequest = sts
       ? await prisma.truckRequest.findFirst({
-          where: { stsId: sts.id, status: { in: [PickupStatus.PENDING, PickupStatus.IN_PROGRESS] } },
+          where: { stsId: sts.id, status: { in: [TruckRequestStatus.PENDING, TruckRequestStatus.DISPATCHED, TruckRequestStatus.IN_TRANSIT] } },
           orderBy: { createdAt: 'desc' },
         })
       : null;
@@ -147,18 +146,18 @@ export class DashboardService {
     };
   }
 
-  public async getLandfillManagerDashboard(userId: string) {
+  public async getLandfillManagerDashboard(_userId: string) {
     const landfill = await prisma.landfill.findFirst();
     const capacityKg = landfill?.capacityKg || 5000000;
     const currentWasteKg = landfill?.currentWaste || 125000;
 
     const activeTrips = await prisma.truckTrip.findMany({
-      where: { status: TruckStatus.TRANSITING },
+      where: { status: { in: [TruckTripStatus.ASSIGNED, TruckTripStatus.MOVING_TO_STS, TruckTripStatus.RETURNING_TO_LANDFILL, TruckTripStatus.UNLOADING] } },
       include: { truck: { include: { driver: true } }, sts: true },
     });
 
     const pendingSTSRequests = await prisma.truckRequest.findMany({
-      where: { status: PickupStatus.PENDING },
+      where: { status: TruckRequestStatus.PENDING },
       include: { sts: true },
     });
 
@@ -194,7 +193,7 @@ export class DashboardService {
     const totalHouses = await prisma.house.count({ where: area ? { areaId: area.id } : {} });
     const activeVans = await prisma.manualVan.count({ where: area ? { areaId: area.id } : {} });
     const pendingComplaints = await prisma.complaint.count({
-      where: { status: ComplaintStatus.PENDING, ...(area ? { areaId: area.id } : {}) },
+      where: { status: ComplaintStatus.SUBMITTED, ...(area ? { areaId: area.id } : {}) },
     });
 
     return {
@@ -213,7 +212,7 @@ export class DashboardService {
     const totalLandfills = await prisma.landfill.count();
     const totalVans = await prisma.manualVan.count();
     const totalTrucks = await prisma.truck.count();
-    const totalComplaints = await prisma.complaint.count({ where: { status: ComplaintStatus.PENDING } });
+    const totalComplaints = await prisma.complaint.count({ where: { status: ComplaintStatus.SUBMITTED } });
 
     return {
       cityOverview: {

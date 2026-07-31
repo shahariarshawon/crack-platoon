@@ -3,8 +3,9 @@ generator client {
 }
 
 datasource db {
-  provider = "postgresql"
-  url      = env("DATABASE_URL")
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
 }
 
 // ==========================================
@@ -31,6 +32,13 @@ enum WasteType {
   UNKNOWN
 }
 
+enum SeparationStatus {
+  SEPARATED
+  PARTIALLY_SEPARATED
+  MIXED
+  UNVERIFIED
+}
+
 enum PickupStatus {
   PENDING
   ACCEPTED
@@ -48,6 +56,17 @@ enum VanStatus {
   MAINTENANCE
 }
 
+enum VanTripStatus {
+  IDLE
+  STARTED
+  MOVING_TO_HOUSE
+  COLLECTING
+  RETURNING_TO_STS
+  WAITING_STS_VERIFICATION
+  COMPLETED
+  CANCELLED
+}
+
 enum TruckStatus {
   IDLE
   LOADING
@@ -56,11 +75,36 @@ enum TruckStatus {
   MAINTENANCE
 }
 
-enum ComplaintStatus {
+enum TruckRequestStatus {
   PENDING
+  UNDER_REVIEW
+  ASSIGNED
+  DISPATCHED
+  LOADING
+  IN_TRANSIT
+  COMPLETED
+  CANCELLED
+}
+
+enum TruckTripStatus {
+  ASSIGNED
+  MOVING_TO_STS
+  AT_STS
+  LOADING
+  RETURNING_TO_LANDFILL
+  AT_LANDFILL
+  UNLOADING
+  COMPLETED
+  CANCELLED
+}
+
+enum ComplaintStatus {
+  SUBMITTED
+  UNDER_REVIEW
+  ASSIGNED
   IN_PROGRESS
   RESOLVED
-  REJECTED
+  REOPENED
 }
 
 enum RewardStatus {
@@ -68,6 +112,14 @@ enum RewardStatus {
   CREDITED
   REDEEMED
   EXPIRED
+  CANCELLED
+}
+
+enum VerificationStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  FLAGGED
 }
 
 enum DiscrepancyType {
@@ -93,12 +145,12 @@ model User {
   updatedAt DateTime @updatedAt
 
   // Location/Authority Management Relations
-  areaId       String?
-  area         Area?     @relation(fields: [areaId], references: [id], onDelete: SetNull)
-  stsId        String?
-  sts          STS?      @relation(fields: [stsId], references: [id], onDelete: SetNull)
-  landfillId   String?
-  landfill     Landfill? @relation(fields: [landfillId], references: [id], onDelete: SetNull)
+  areaId     String?
+  area       Area?     @relation(fields: [areaId], references: [id], onDelete: SetNull)
+  stsId      String?
+  sts        STS?      @relation(fields: [stsId], references: [id], onDelete: SetNull)
+  landfillId String?
+  landfill   Landfill? @relation(fields: [landfillId], references: [id], onDelete: SetNull)
 
   // Asset Assignment Relations
   assignedVan   ManualVan? @relation("VanDriver")
@@ -110,12 +162,18 @@ model User {
   pickupRequests          PickupRequest[]
   scansPerformed          WasteScan[]                @relation("ScannedBy")
   verifiedSTSEntries      STSWasteEntry[]            @relation("VerifiedBy")
-  complaints              Complaint[]
+  complaints              Complaint[]                @relation("ComplaintAuthor")
+  assignedComplaints      Complaint[]                @relation("AssignedTo")
   complaintHistoryUpdates ComplaintHistory[]         @relation("UpdatedBy")
   rewardAccount           RewardAccount?
+  approvedRewards         RewardTransaction[]        @relation("ApprovedBy")
   notifications           Notification[]
   auditLogs               AuditLog[]
   driverHours             TruckDriverHours[]
+  qrScanEvents            QRScanEvent[]              @relation("ScannedByDriver")
+  locationPings           LocationPing[]
+  requestedTrucks         TruckRequest[]             @relation("RequestedBy")
+  pushDevices             PushDevice[]
 
   @@index([role])
   @@index([email])
@@ -146,31 +204,31 @@ model Area {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  users      User[]
-  houses     House[]
+  users       User[]
+  houses      House[]
   stsStations STS[]
-  vans       ManualVan[]
-  complaints Complaint[]
+  vans        ManualVan[]
+  complaints  Complaint[]
 }
 
 model House {
-  id         String   @id @default(cuid())
-  houseNo    String
-  holdingNo  String
-  address    String
-  areaId     String
-  area       Area     @relation(fields: [areaId], references: [id], onDelete: Cascade)
-  ownerId    String
-  owner      User     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
-  latitude   Float?
-  longitude  Float?
-  createdAt  DateTime @default(now())
-  updatedAt  DateTime @updatedAt
+  id        String   @id @default(cuid())
+  houseNo   String
+  holdingNo String
+  address   String
+  areaId    String
+  area      Area     @relation(fields: [areaId], references: [id], onDelete: Cascade)
+  ownerId   String
+  owner     User     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  latitude  Float?
+  longitude Float?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
-  qrCode          HouseQRCode?
-  pickupRequests  PickupRequest[]
-  wasteScans      WasteScan[]
-  vanPickups      VanPickup[]
+  qrCode         HouseQRCode?
+  pickupRequests PickupRequest[]
+  wasteScans     WasteScan[]
+  vanPickups     VanPickup[]
 
   @@index([areaId])
   @@index([ownerId])
@@ -216,6 +274,7 @@ model Landfill {
 
   managers           User[]
   trucks             Truck[]
+  truckRequests      TruckRequest[]
   truckTrips         TruckTrip[]
   wasteEntries       LandfillWasteEntry[]
   truckVerifications TruckWasteVerification[]
@@ -243,9 +302,11 @@ model ManualVan {
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
 
-  vanPickups       VanPickup[]
-  vanTrips         VanTrip[]
-  stsWasteEntries  STSWasteEntry[]
+  vanPickups      VanPickup[]
+  vanTrips        VanTrip[]
+  stsWasteEntries STSWasteEntry[]
+  qrScanEvents    QRScanEvent[]
+  locationPings   LocationPing[]
 
   @@index([vanNo])
   @@index([areaId])
@@ -265,9 +326,11 @@ model Truck {
   createdAt   DateTime    @default(now())
   updatedAt   DateTime    @updatedAt
 
-  loadingRecords TruckLoadingRecord[]
-  trips          TruckTrip[]
+  truckRequests   TruckRequest[]
+  loadingRecords  TruckLoadingRecord[]
+  trips           TruckTrip[]
   landfillEntries LandfillWasteEntry[]
+  locationPings   LocationPing[]
 
   @@index([truckNo])
   @@index([landfillId])
@@ -278,53 +341,65 @@ model Truck {
 // ==========================================
 
 model HouseQRCode {
-  id          String   @id @default(cuid())
-  code        String   @unique
-  houseId     String   @unique
-  house       House    @relation(fields: [houseId], references: [id], onDelete: Cascade)
-  qrImage     String?
-  version     Int      @default(1)
-  isActive    Boolean  @default(true)
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  id        String   @id @default(cuid())
+  code      String   @unique
+  houseId   String   @unique
+  house     House    @relation(fields: [houseId], references: [id], onDelete: Cascade)
+  qrImage   String?
+  version   Int      @default(1)
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
-  scanEvents  QRScanEvent[]
+  scanEvents QRScanEvent[]
 
   @@index([code])
 }
 
 model QRScanEvent {
-  id                 String      @id @default(cuid())
-  pickupId           String      @unique
+  id                 String        @id @default(cuid())
+  pickupId           String        @unique
+  pickupRequest      PickupRequest @relation(fields: [pickupId], references: [id], onDelete: Cascade)
   houseQRCodeId      String
-  houseQRCode        HouseQRCode @relation(fields: [houseQRCodeId], references: [id], onDelete: Cascade)
+  houseQRCode        HouseQRCode   @relation(fields: [houseQRCodeId], references: [id], onDelete: Cascade)
   driverId           String
+  driver             User          @relation("ScannedByDriver", fields: [driverId], references: [id], onDelete: Cascade)
   vanId              String
+  van                ManualVan     @relation(fields: [vanId], references: [id], onDelete: Cascade)
   latitude           Float
   longitude          Float
   gpsAccuracy        Float
   distanceMeters     Float
-  scannedAt          DateTime    @default(now())
-  result             String      @default("SUCCESS")
+  scannedAt          DateTime      @default(now())
+  result             String        @default("SUCCESS")
   failureReason      String?
-  verificationMethod String      @default("PHONE_GPS")
-  idempotencyKey     String?     @unique
+  verificationMethod String        @default("PHONE_GPS")
+  idempotencyKey     String?       @unique
+
+  @@index([pickupId])
+  @@index([driverId])
+  @@index([vanId])
 }
 
 model PickupRequest {
-  id          String       @id @default(cuid())
-  houseId     String
-  house       House        @relation(fields: [houseId], references: [id], onDelete: Cascade)
-  requesterId String
-  requester   User         @relation(fields: [requesterId], references: [id], onDelete: Cascade)
-  wasteType   WasteType    @default(MIXED)
-  estimatedKg Float        @default(5)
-  status      PickupStatus @default(PENDING)
-  notes       String?
-  createdAt   DateTime     @default(now())
-  updatedAt   DateTime     @updatedAt
+  id               String           @id @default(cuid())
+  houseId          String
+  house            House            @relation(fields: [houseId], references: [id], onDelete: Cascade)
+  requesterId      String
+  requester        User             @relation(fields: [requesterId], references: [id], onDelete: Cascade)
+  wasteType        WasteType        @default(MIXED)
+  separationStatus SeparationStatus @default(UNVERIFIED)
+  estimatedKg      Float            @default(5)
+  status           PickupStatus     @default(PENDING)
+  notes            String?
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
 
-  vanPickup VanPickup?
+  qrScanEvent QRScanEvent?
+  wasteScans  WasteScan[]
+  vanPickup   VanPickup?
+  rewards     RewardTransaction[]
+  complaints  Complaint[]
 
   @@index([houseId])
   @@index([requesterId])
@@ -332,46 +407,52 @@ model PickupRequest {
 }
 
 model WasteScan {
-  id                    String    @id @default(cuid())
+  id                    String         @id @default(cuid())
   houseId               String
-  house                 House     @relation(fields: [houseId], references: [id], onDelete: Cascade)
+  house                 House          @relation(fields: [houseId], references: [id], onDelete: Cascade)
   scannedById           String
-  scannedBy             User      @relation("ScannedBy", fields: [scannedById], references: [id], onDelete: Cascade)
+  scannedBy             User           @relation("ScannedBy", fields: [scannedById], references: [id], onDelete: Cascade)
   pickupId              String?
+  pickupRequest         PickupRequest? @relation(fields: [pickupId], references: [id], onDelete: SetNull)
   qrCode                String?
-  provider              String    @default("GEMINI")
-  model                 String    @default("gemini-2.5-flash")
-  detectedWasteType     WasteType @default(UNKNOWN)
-  wasteType             WasteType @default(MIXED)
-  weightKg              Float     @default(0)
-  confidence            Float     @default(0)
+  provider              String         @default("GEMINI")
+  model                 String         @default("gemini-2.5-flash")
+  detectedWasteType     WasteType      @default(UNKNOWN)
+  wasteType             WasteType      @default(MIXED)
+  separationStatus      SeparationStatus @default(UNVERIFIED)
+  weightKg              Float          @default(0)
+  confidence            Float          @default(0)
   detectedItems         Json?
   separationInstruction String?
   ownerCorrectedType    WasteType?
   correctionReason      String?
-  isVerified            Boolean   @default(true)
+  isVerified            Boolean        @default(true)
   aiConfidence          Float?
   photoUrl              String?
-  createdAt             DateTime  @default(now())
+  createdAt             DateTime       @default(now())
 
   vanPickup VanPickup?
 
   @@index([houseId])
   @@index([scannedById])
+  @@index([pickupId])
 }
 
 model LocationPing {
-  id         String   @id @default(cuid())
+  id         String     @id @default(cuid())
   userId     String
+  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
   vanId      String?
+  van        ManualVan? @relation(fields: [vanId], references: [id], onDelete: SetNull)
   truckId    String?
+  truck      Truck?     @relation(fields: [truckId], references: [id], onDelete: SetNull)
   tripId     String?
   latitude   Float
   longitude  Float
   accuracy   Float?
   heading    Float?
   speed      Float?
-  capturedAt DateTime @default(now())
+  capturedAt DateTime   @default(now())
 
   @@index([userId])
   @@index([vanId])
@@ -382,6 +463,8 @@ model VanPickup {
   id              String         @id @default(cuid())
   vanId           String
   van             ManualVan      @relation(fields: [vanId], references: [id], onDelete: Cascade)
+  vanTripId       String?
+  vanTrip         VanTrip?       @relation(fields: [vanTripId], references: [id], onDelete: SetNull)
   houseId         String
   house           House          @relation(fields: [houseId], references: [id], onDelete: Cascade)
   pickupRequestId String?        @unique
@@ -392,21 +475,23 @@ model VanPickup {
   collectedAt     DateTime       @default(now())
 
   @@index([vanId])
+  @@index([vanTripId])
   @@index([houseId])
 }
 
 model VanTrip {
-  id          String    @id @default(cuid())
+  id          String        @id @default(cuid())
   vanId       String
-  van         ManualVan @relation(fields: [vanId], references: [id], onDelete: Cascade)
+  van         ManualVan     @relation(fields: [vanId], references: [id], onDelete: Cascade)
   stsId       String
-  sts         STS       @relation(fields: [stsId], references: [id], onDelete: Cascade)
-  startTime   DateTime  @default(now())
+  sts         STS           @relation(fields: [stsId], references: [id], onDelete: Cascade)
+  startTime   DateTime      @default(now())
   endTime     DateTime?
-  collectedKg Float     @default(0)
-  status      VanStatus @default(COLLECTING)
-  createdAt   DateTime  @default(now())
+  collectedKg Float         @default(0)
+  status      VanTripStatus @default(COLLECTING)
+  createdAt   DateTime      @default(now())
 
+  vanPickups    VanPickup[]
   verifications VanWasteVerification[]
 
   @@index([vanId])
@@ -434,44 +519,62 @@ model STSWasteEntry {
 }
 
 model VanWasteVerification {
-  id            String   @id @default(cuid())
+  id            String             @id @default(cuid())
   vanTripId     String
-  vanTrip       VanTrip  @relation(fields: [vanTripId], references: [id], onDelete: Cascade)
+  vanTrip       VanTrip            @relation(fields: [vanTripId], references: [id], onDelete: Cascade)
   stsId         String
-  sts           STS      @relation(fields: [stsId], references: [id], onDelete: Cascade)
+  sts           STS                @relation(fields: [stsId], references: [id], onDelete: Cascade)
   reportedKg    Float
   verifiedKg    Float
   discrepancyKg Float
-  isApproved    Boolean  @default(true)
-  createdAt     DateTime @default(now())
+  status        VerificationStatus @default(APPROVED)
+  isApproved    Boolean            @default(true)
+  createdAt     DateTime           @default(now())
 
   @@index([vanTripId])
   @@index([stsId])
 }
 
 model TruckRequest {
-  id          String       @id @default(cuid())
-  stsId       String
-  sts         STS          @relation(fields: [stsId], references: [id], onDelete: Cascade)
-  requestedKg Float
-  urgency     String       @default("NORMAL")
-  status      PickupStatus @default(PENDING)
-  createdAt   DateTime     @default(now())
+  id                 String             @id @default(cuid())
+  stsId              String
+  sts                STS                @relation(fields: [stsId], references: [id], onDelete: Cascade)
+  requesterId        String?
+  requester          User?              @relation("RequestedBy", fields: [requesterId], references: [id], onDelete: SetNull)
+  landfillId         String?
+  landfill           Landfill?          @relation(fields: [landfillId], references: [id], onDelete: SetNull)
+  assignedTruckId    String?
+  assignedTruck      Truck?             @relation(fields: [assignedTruckId], references: [id], onDelete: SetNull)
+  requestedKg        Float
+  urgency            String             @default("NORMAL")
+  notes              String?
+  status             TruckRequestStatus @default(PENDING)
+  assignedAt         DateTime?
+  completedAt        DateTime?
+  cancellationReason String?
+  createdAt          DateTime           @default(now())
+
+  truckTrips TruckTrip[]
 
   @@index([stsId])
+  @@index([landfillId])
+  @@index([assignedTruckId])
 }
 
 model TruckLoadingRecord {
-  id       String   @id @default(cuid())
-  truckId  String
-  truck    Truck    @relation(fields: [truckId], references: [id], onDelete: Cascade)
-  stsId    String
-  sts      STS      @relation(fields: [stsId], references: [id], onDelete: Cascade)
-  weightKg Float
-  loadedAt DateTime @default(now())
+  id          String    @id @default(cuid())
+  truckId     String
+  truck       Truck     @relation(fields: [truckId], references: [id], onDelete: Cascade)
+  stsId       String
+  sts         STS       @relation(fields: [stsId], references: [id], onDelete: Cascade)
+  truckTripId String?
+  truckTrip   TruckTrip? @relation(fields: [truckTripId], references: [id], onDelete: SetNull)
+  weightKg    Float
+  loadedAt    DateTime  @default(now())
 
   @@index([truckId])
   @@index([stsId])
+  @@index([truckTripId])
 }
 
 // ==========================================
@@ -479,25 +582,30 @@ model TruckLoadingRecord {
 // ==========================================
 
 model TruckTrip {
-  id            String      @id @default(cuid())
-  truckId       String
-  truck         Truck       @relation(fields: [truckId], references: [id], onDelete: Cascade)
-  stsId         String
-  sts           STS         @relation(fields: [stsId], references: [id], onDelete: Cascade)
-  landfillId    String
-  landfill      Landfill    @relation(fields: [landfillId], references: [id], onDelete: Cascade)
-  departureTime DateTime    @default(now())
-  arrivalTime   DateTime?
-  loadedKg      Float
-  unloadedKg    Float?
-  status        TruckStatus @default(TRANSITING)
-  createdAt     DateTime    @default(now())
+  id             String          @id @default(cuid())
+  truckId        String
+  truck          Truck           @relation(fields: [truckId], references: [id], onDelete: Cascade)
+  stsId          String
+  sts            STS             @relation(fields: [stsId], references: [id], onDelete: Cascade)
+  landfillId     String
+  landfill       Landfill        @relation(fields: [landfillId], references: [id], onDelete: Cascade)
+  truckRequestId String?
+  truckRequest   TruckRequest?   @relation(fields: [truckRequestId], references: [id], onDelete: SetNull)
+  departureTime  DateTime        @default(now())
+  arrivalTime    DateTime?
+  loadedKg       Float
+  unloadedKg     Float?
+  status         TruckTripStatus @default(ASSIGNED)
+  createdAt      DateTime        @default(now())
 
-  verifications TruckWasteVerification[]
+  loadingRecords TruckLoadingRecord[]
+  verifications  TruckWasteVerification[]
+  landfillEntries LandfillWasteEntry[]
 
   @@index([truckId])
   @@index([stsId])
   @@index([landfillId])
+  @@index([truckRequestId])
 }
 
 model TruckDriverHours {
@@ -518,26 +626,31 @@ model LandfillWasteEntry {
   landfill    Landfill  @relation(fields: [landfillId], references: [id], onDelete: Cascade)
   truckId     String
   truck       Truck     @relation(fields: [truckId], references: [id], onDelete: Cascade)
+  truckTripId String?
+  truckTrip   TruckTrip? @relation(fields: [truckTripId], references: [id], onDelete: SetNull)
   grossWeight Float
+  tareWeight  Float     @default(0)
   netWeight   Float
   wasteType   WasteType @default(MIXED)
   enteredAt   DateTime  @default(now())
 
   @@index([landfillId])
   @@index([truckId])
+  @@index([truckTripId])
 }
 
 model TruckWasteVerification {
-  id             String    @id @default(cuid())
+  id             String             @id @default(cuid())
   truckTripId    String
-  truckTrip      TruckTrip @relation(fields: [truckTripId], references: [id], onDelete: Cascade)
+  truckTrip      TruckTrip          @relation(fields: [truckTripId], references: [id], onDelete: Cascade)
   landfillId     String
-  landfill       Landfill  @relation(fields: [landfillId], references: [id], onDelete: Cascade)
+  landfill       Landfill           @relation(fields: [landfillId], references: [id], onDelete: Cascade)
   stsWeight      Float
   landfillWeight Float
   discrepancyKg  Float
-  isApproved     Boolean   @default(true)
-  createdAt      DateTime  @default(now())
+  status         VerificationStatus @default(APPROVED)
+  isApproved     Boolean            @default(true)
+  createdAt      DateTime           @default(now())
 
   @@index([truckTripId])
   @@index([landfillId])
@@ -562,34 +675,54 @@ model RewardAccount {
 }
 
 model RewardTransaction {
-  id              String        @id @default(cuid())
+  id              String         @id @default(cuid())
   rewardAccountId String
-  rewardAccount   RewardAccount @relation(fields: [rewardAccountId], references: [id], onDelete: Cascade)
+  rewardAccount   RewardAccount  @relation(fields: [rewardAccountId], references: [id], onDelete: Cascade)
+  pickupRequestId String?
+  pickupRequest   PickupRequest? @relation(fields: [pickupRequestId], references: [id], onDelete: SetNull)
   points          Int
-  type            String // PICKUP_REWARD, SEPARATION_BONUS, REDEMPTION
+  type            String         // PICKUP_REWARD, SEPARATION_BONUS, STREAK_BONUS_7, STREAK_BONUS_30, REDEMPTION
   description     String
-  status          RewardStatus  @default(CREDITED)
-  createdAt       DateTime      @default(now())
+  status          RewardStatus   @default(CREDITED)
+  idempotencyKey  String?        @unique
+  rule            String?
+  rewardDate      DateTime       @default(now())
+  isApproved      Boolean        @default(true)
+  approvedById    String?
+  approvedBy      User?          @relation("ApprovedBy", fields: [approvedById], references: [id], onDelete: SetNull)
+  approvedAt      DateTime?
+  createdAt       DateTime       @default(now())
 
   @@index([rewardAccountId])
+  @@index([pickupRequestId])
 }
 
 model Complaint {
-  id          String          @id @default(cuid())
-  userId      String
-  user        User            @relation(fields: [userId], references: [id], onDelete: Cascade)
-  title       String
-  description String
-  category    String // MISSING_PICKUP, ILLEGAL_DUMPING, VAN_DELAY, OTHER
-  areaId      String?
-  area        Area?           @relation(fields: [areaId], references: [id], onDelete: SetNull)
-  status      ComplaintStatus @default(PENDING)
-  createdAt   DateTime        @default(now())
-  updatedAt   DateTime        @updatedAt
+  id              String          @id @default(cuid())
+  userId          String
+  user            User            @relation("ComplaintAuthor", fields: [userId], references: [id], onDelete: Cascade)
+  pickupRequestId String?
+  pickupRequest   PickupRequest?  @relation(fields: [pickupRequestId], references: [id], onDelete: SetNull)
+  assignedToId    String?
+  assignedTo      User?           @relation("AssignedTo", fields: [assignedToId], references: [id], onDelete: SetNull)
+  title           String
+  description     String
+  category        String          // MISSING_PICKUP, ILLEGAL_DUMPING, VAN_DELAY, OTHER
+  areaId          String?
+  area            Area?           @relation(fields: [areaId], references: [id], onDelete: SetNull)
+  status          ComplaintStatus @default(SUBMITTED)
+  imageUrl        String?
+  resolutionNote  String?
+  resolvedAt      DateTime?
+  reopenedAt      DateTime?
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
 
   history ComplaintHistory[]
 
   @@index([userId])
+  @@index([assignedToId])
+  @@index([pickupRequestId])
   @@index([status])
 }
 
@@ -627,6 +760,7 @@ model Notification {
 model PushDevice {
   id         String   @id @default(cuid())
   userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   token      String   @unique
   platform   String   @default("web")
   userAgent  String?

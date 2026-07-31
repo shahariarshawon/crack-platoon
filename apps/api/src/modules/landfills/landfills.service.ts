@@ -1,4 +1,4 @@
-import { TruckStatus } from '@prisma/client';
+import { TruckStatus, TruckTripStatus } from '@prisma/client';
 import { ServerEventNames } from '@smart-waste/shared';
 import prisma from '../../db/prisma.js';
 import { AppError } from '../../utils/customError.js';
@@ -13,7 +13,10 @@ export class LandfillsService {
     const trip = await prisma.truckTrip.findFirst({
       where: input.truckTripId
         ? { id: input.truckTripId }
-        : { landfillId, status: TruckStatus.TRANSITING },
+        : {
+            landfillId,
+            status: { in: [TruckTripStatus.RETURNING_TO_LANDFILL, TruckTripStatus.AT_LANDFILL, TruckTripStatus.UNLOADING, TruckTripStatus.ASSIGNED] },
+          },
       include: { truck: true, sts: true, landfill: true },
     });
 
@@ -30,7 +33,8 @@ export class LandfillsService {
         data: {
           landfillId: trip.landfillId,
           truckId: trip.truckId,
-          grossWeight: input.actualReceivedAmount + 5000, // Gross weight (truck + waste)
+          truckTripId: trip.id,
+          grossWeight: input.actualReceivedAmount + 5000,
           netWeight: input.actualReceivedAmount,
         },
       });
@@ -41,7 +45,7 @@ export class LandfillsService {
         data: {
           unloadedKg: input.actualReceivedAmount,
           arrivalTime: new Date(),
-          status: TruckStatus.UNLOADING,
+          status: TruckTripStatus.COMPLETED,
         },
       });
 

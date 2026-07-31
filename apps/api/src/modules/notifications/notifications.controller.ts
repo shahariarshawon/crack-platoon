@@ -30,6 +30,7 @@ export const markAsRead = catchAsync(async (req: Request, res: Response) => {
     res,
     statusCode: 200,
     message: 'Notification marked as read',
+    data: { success: true },
   });
 });
 
@@ -39,6 +40,7 @@ export const markAllAsRead = catchAsync(async (req: Request, res: Response) => {
     res,
     statusCode: 200,
     message: 'All notifications marked as read',
+    data: { success: true },
   });
 });
 
@@ -54,11 +56,12 @@ export const registerPushDevice = catchAsync(async (req: Request, res: Response)
 });
 
 export const unregisterPushDevice = catchAsync(async (req: Request, res: Response) => {
-  const token = (req.params.token || req.body.token) as string;
+  const token = (req.params.token || req.body?.token) as string;
   await notificationsService.unregisterPushDevice(req.user!.id, token);
   return sendSuccess({
     res,
     statusCode: 200,
     message: 'Push device unregistered successfully',
+    data: { success: true },
   });
 });

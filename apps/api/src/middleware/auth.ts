@@ -36,7 +36,7 @@ export const authenticate = async (
       throw AppError.unauthorized('Invalid authorization header format');
     }
 
-    const decoded = jwt.verify(token, env.JWT_SECRET) as AuthUserPayload;
+    const decoded = jwt.verify(token, env.JWT_ACCESS_SECRET) as AuthUserPayload;
 
     const user = await prisma.user.findUnique({
       where: { id: decoded.id },

@@ -1,5 +1,4 @@
 import type { Request, Response } from 'express';
-
 import { sendSuccess } from '../../utils/apiResponse.js';
 import { catchAsync } from '../../utils/catchAsync.js';
 import { authService } from './auth.service.js';
@@ -13,14 +12,15 @@ const COOKIE_OPTIONS = {
 
 export const register = catchAsync(async (req: Request, res: Response) => {
   const result = await authService.register(req.body);
-  if (result.refreshToken) {
-    res.cookie('refreshToken', result.refreshToken, COOKIE_OPTIONS);
-  }
+  res.cookie('refreshToken', result.refreshToken, COOKIE_OPTIONS);
   return sendSuccess({
     res,
     statusCode: 201,
     message: 'User registered successfully',
-    data: result,
+    data: {
+      user: result.user,
+      accessToken: result.accessToken,
+    },
   });
 });
 
@@ -36,33 +36,32 @@ export const createStaff = catchAsync(async (req: Request, res: Response) => {
 
 export const login = catchAsync(async (req: Request, res: Response) => {
   const result = await authService.login(req.body);
-  if (result.refreshToken) {
-    res.cookie('refreshToken', result.refreshToken, COOKIE_OPTIONS);
-  }
+  res.cookie('refreshToken', result.refreshToken, COOKIE_OPTIONS);
   return sendSuccess({
     res,
     statusCode: 200,
     message: 'Login successful',
-    data: result,
+    data: {
+      user: result.user,
+      accessToken: result.accessToken,
+    },
   });
 });
 
 export const refreshToken = catchAsync(async (req: Request, res: Response) => {
-  const token = req.cookies?.refreshToken || req.body.refreshToken;
+  const token = req.cookies?.refreshToken || req.body?.refreshToken;
   const { accessToken, refreshToken: newRefreshToken } = await authService.refreshAccessToken(token);
-  if (newRefreshToken) {
-    res.cookie('refreshToken', newRefreshToken, COOKIE_OPTIONS);
-  }
+  res.cookie('refreshToken', newRefreshToken, COOKIE_OPTIONS);
   return sendSuccess({
     res,
     statusCode: 200,
     message: 'Access token refreshed successfully',
-    data: { accessToken, refreshToken: newRefreshToken },
+    data: { accessToken },
   });
 });
 
 export const logout = catchAsync(async (req: Request, res: Response) => {
-  const token = req.cookies?.refreshToken || req.body.refreshToken;
+  const token = req.cookies?.refreshToken || req.body?.refreshToken;
   if (token) {
     await authService.logout(token);
   }
@@ -71,6 +70,7 @@ export const logout = catchAsync(async (req: Request, res: Response) => {
     res,
     statusCode: 200,
     message: 'Logged out successfully',
+    data: { success: true },
   });
 });
 
