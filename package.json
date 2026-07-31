@@ -18,5 +18,8 @@
     "db:deploy": "pnpm --filter @smart-waste/api run db:deploy",
     "db:studio": "pnpm --filter @smart-waste/api run db:studio",
     "db:seed": "pnpm --filter @smart-waste/api run db:seed"
+  },
+  "devDependencies": {
+    "prettier": "^3.9.6"
   }
 }
