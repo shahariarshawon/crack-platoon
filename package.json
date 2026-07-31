@@ -2,6 +2,7 @@
   "name": "smart-waste-management",
   "version": "0.1.0",
   "private": true,
+  "packageManager": "pnpm@11.8.0",
   "description": "AI-assisted waste management and accountability system for Bangladesh",
   "scripts": {
     "dev": "pnpm --parallel --filter @smart-waste/web --filter @smart-waste/api run dev",

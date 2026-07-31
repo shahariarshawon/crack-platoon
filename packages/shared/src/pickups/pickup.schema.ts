@@ -2,10 +2,11 @@ import { z } from 'zod';
 
 export const WasteTypeEnum = z.enum([
   'ORGANIC',
-  'INORGANIC',
-  'HAZARDOUS',
   'RECYCLABLE',
+  'NON_RECYCLABLE',
+  'HAZARDOUS',
   'MIXED',
+  'UNKNOWN',
 ]);
 
 export type WasteType = z.infer<typeof WasteTypeEnum>;
@@ -23,7 +24,7 @@ export const qrConfirmPickupSchema = z.object({
   houseQrCode: z.string().min(1, 'House QR Code is required'),
   collectedAmount: z.number().positive('Collected weight must be positive'),
   actualWasteType: WasteTypeEnum.default('ORGANIC'),
-  separationStatus: z.enum(['PROPERLY_SEPARATED', 'PARTIALLY_SEPARATED', 'NOT_SEPARATED']).default('PROPERLY_SEPARATED'),
+  separationStatus: z.enum(['PROPERLY_SEPARATED', 'IMPROPERLY_SEPARATED', 'UNABLE_TO_VERIFY']).default('PROPERLY_SEPARATED'),
   latitude: z.number().optional(),
   longitude: z.number().optional(),
 });

@@ -1,5 +1,5 @@
-import { TruckRequestStatus, TruckStatus, TruckTripStatus } from '@prisma/client';
-import { ServerEventNames } from '@smart-waste/shared';
+import { TruckRequestStatus, TruckStatus, TruckTripStatus, UserRole } from '@prisma/client';
+import { ApiErrorCode, ServerEventNames } from '@smart-waste/shared';
 import prisma from '../../db/prisma.js';
 import { AppError } from '../../utils/customError.js';
 import { RealtimePublisher } from '../../realtime/realtime-publisher.js';
@@ -8,22 +8,46 @@ import { NotificationService } from '../../services/notification.service.js';
 export class TrucksService {
   public async getTrucks() {
     const trucks = await prisma.truck.findMany({
-      include: { driver: true, landfill: true },
+      include: { driver: { include: { driverHours: true } }, landfill: true },
     });
 
-    return trucks.map((truck) => ({
-      id: truck.id,
-      truckNo: truck.truckNo,
-      driverId: truck.driverId,
-      driverName: truck.driver?.name || 'Unassigned',
-      capacityTons: truck.capacityKg / 1000,
-      currentLoadTons: truck.currentLoad / 1000,
-      currentLocation: truck.landfill.name,
-      drivingHoursUsed: 4.5,
-      remainingDrivingHours: 3.5,
-      estimatedFuelLiters: 45,
-      status: truck.status,
-    }));
+    const startOfDay = new Date();
+    startOfDay.setHours(0, 0, 0, 0);
+
+    return Promise.all(
+      trucks.map(async (truck) => {
+        let drivingHoursUsed = 0;
+        if (truck.driverId) {
+          const todayHours = await prisma.truckDriverHours.aggregate({
+            where: {
+              driverId: truck.driverId,
+              date: { gte: startOfDay },
+            },
+            _sum: { totalHours: true },
+          });
+          drivingHoursUsed = Number(todayHours._sum.totalHours || 0);
+        }
+
+        const remainingDrivingHours = Math.max(0, 8 - drivingHoursUsed);
+        const estimatedFuelLiters = Math.round((truck.currentLoad / 1000) * 4.5);
+
+        return {
+          id: truck.id,
+          truckNo: truck.truckNo,
+          driverId: truck.driverId,
+          driverName: truck.driver?.name || 'Unassigned',
+          capacityKg: truck.capacityKg,
+          capacityTons: truck.capacityKg / 1000,
+          currentLoadKg: truck.currentLoad,
+          currentLoadTons: truck.currentLoad / 1000,
+          currentLocation: truck.landfill.name,
+          drivingHoursUsed,
+          remainingDrivingHours,
+          estimatedFuelLiters,
+          status: truck.status,
+        };
+      })
+    );
   }
 
   public async getTruckRecommendations(_truckRequestId?: string) {
@@ -52,11 +76,36 @@ export class TrucksService {
     });
 
     if (!truck) {
-      throw AppError.notFound('Truck not found');
+      throw AppError.notFound('Truck not found', ApiErrorCode.RESOURCE_NOT_FOUND);
     }
 
     if (truck.status !== TruckStatus.IDLE) {
-      throw AppError.badRequest(`Truck is currently not idle (Status: ${truck.status})`);
+      throw AppError.badRequest(
+        `Truck is currently not idle (Status: ${truck.status}). Active trip in progress.`,
+        ApiErrorCode.VALIDATION_ERROR
+      );
+    }
+
+    // 8-hour driving limit check
+    if (truck.driverId) {
+      const startOfDay = new Date();
+      startOfDay.setHours(0, 0, 0, 0);
+
+      const todayHours = await prisma.truckDriverHours.aggregate({
+        where: {
+          driverId: truck.driverId,
+          date: { gte: startOfDay },
+        },
+        _sum: { totalHours: true },
+      });
+
+      const totalHoursToday = Number(todayHours._sum.totalHours || 0);
+      if (totalHoursToday >= 8) {
+        throw AppError.badRequest(
+          `Driver daily driving limit of 8 hours reached (${totalHoursToday} hrs recorded today). Cannot dispatch driver.`,
+          ApiErrorCode.DRIVER_HOUR_LIMIT_EXCEEDED
+        );
+      }
     }
 
     const truckRequest = await prisma.truckRequest.findUnique({
@@ -65,12 +114,20 @@ export class TrucksService {
     });
 
     if (!truckRequest) {
-      throw AppError.notFound('Truck request not found');
+      throw AppError.notFound('Truck request not found', ApiErrorCode.RESOURCE_NOT_FOUND);
+    }
+
+    // Overload check
+    if (truckRequest.requestedKg > truck.capacityKg) {
+      throw AppError.badRequest(
+        `Requested waste load (${truckRequest.requestedKg}kg) exceeds truck capacity (${truck.capacityKg}kg)`,
+        ApiErrorCode.TRUCK_CAPACITY_EXCEEDED
+      );
     }
 
     const landfill = await prisma.landfill.findFirst();
     if (!landfill) {
-      throw AppError.notFound('Landfill not found');
+      throw AppError.notFound('Landfill not found', ApiErrorCode.RESOURCE_NOT_FOUND);
     }
 
     const result = await prisma.$transaction(async (tx) => {
@@ -169,6 +226,61 @@ export class TrucksService {
     }
 
     return result;
+  }
+
+  public async updateTruckStatus(managerId: string, truckId: string, status: TruckStatus) {
+    const truck = await prisma.truck.findUnique({ where: { id: truckId } });
+    if (!truck) {
+      throw AppError.notFound('Truck not found', ApiErrorCode.RESOURCE_NOT_FOUND);
+    }
+
+    return prisma.truck.update({
+      where: { id: truckId },
+      data: { status },
+    });
+  }
+
+  public async recordTruckLoading(managerId: string, truckId: string, input: { stsId: string; weightKg: number; truckTripId?: string }) {
+    const truck = await prisma.truck.findUnique({ where: { id: truckId } });
+    if (!truck) {
+      throw AppError.notFound('Truck not found', ApiErrorCode.RESOURCE_NOT_FOUND);
+    }
+
+    if (input.weightKg > truck.capacityKg) {
+      throw AppError.badRequest(
+        `Overload rejected: Loaded weight (${input.weightKg}kg) exceeds truck capacity (${truck.capacityKg}kg)`,
+        ApiErrorCode.TRUCK_CAPACITY_EXCEEDED
+      );
+    }
+
+    return prisma.truckLoadingRecord.create({
+      data: {
+        truckId,
+        stsId: input.stsId,
+        truckTripId: input.truckTripId,
+        weightKg: input.weightKg,
+      },
+    });
+  }
+
+  public async getDriverHours(driverId: string) {
+    const startOfDay = new Date();
+    startOfDay.setHours(0, 0, 0, 0);
+
+    const records = await prisma.truckDriverHours.findMany({
+      where: { driverId, date: { gte: startOfDay } },
+      orderBy: { startTime: 'desc' },
+    });
+
+    const totalHours = records.reduce((acc, r) => acc + (r.totalHours || 0), 0);
+
+    return {
+      driverId,
+      totalHoursToday: totalHours,
+      remainingDrivingHours: Math.max(0, 8 - totalHours),
+      isLimitExceeded: totalHours >= 8,
+      records,
+    };
   }
 }
 

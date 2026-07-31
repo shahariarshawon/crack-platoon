@@ -24,6 +24,18 @@ export const createComplaint = catchAsync(async (req: Request, res: Response) =>
   });
 });
 
+export const assignComplaint = catchAsync(async (req: Request, res: Response) => {
+  const id = req.params.id as string;
+  const { assignedToId } = req.body;
+  const result = await complaintsService.assignComplaint(req.user!.id, id, assignedToId);
+  return sendSuccess({
+    res,
+    statusCode: 200,
+    message: 'Complaint assigned successfully',
+    data: result,
+  });
+});
+
 export const updateComplaintStatus = catchAsync(async (req: Request, res: Response) => {
   const id = req.params.id as string;
   const result = await complaintsService.updateComplaintStatus(req.user!.id, id, req.body);

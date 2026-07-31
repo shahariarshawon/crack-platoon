@@ -47,7 +47,7 @@ export const sendError = ({
     message,
     error: {
       code,
-      ...(fieldErrors ? { fieldErrors } : {}),
+      fieldErrors: fieldErrors || {},
       ...(details !== undefined && process.env.NODE_ENV !== 'production' ? { details } : {}),
     },
   };

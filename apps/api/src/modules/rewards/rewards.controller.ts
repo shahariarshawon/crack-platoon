@@ -23,3 +23,24 @@ export const getTransactions = catchAsync(async (req: Request, res: Response) =>
     data: result,
   });
 });
+
+export const claimStreakBonus = catchAsync(async (req: Request, res: Response) => {
+  const result = await rewardsService.claimStreakBonus(req.user!.id, req.body);
+  return sendSuccess({
+    res,
+    statusCode: 200,
+    message: 'Streak bonus claimed successfully',
+    data: result,
+  });
+});
+
+export const approveRewardTransaction = catchAsync(async (req: Request, res: Response) => {
+  const id = req.params.id as string;
+  const result = await rewardsService.approveRewardTransaction(req.user!.id, id);
+  return sendSuccess({
+    res,
+    statusCode: 200,
+    message: 'Reward transaction approved successfully',
+    data: result,
+  });
+});

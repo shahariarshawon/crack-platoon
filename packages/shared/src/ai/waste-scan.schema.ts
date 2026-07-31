@@ -4,6 +4,7 @@ export const AllowedWasteTypeEnum = z.enum([
   'ORGANIC',
   'RECYCLABLE',
   'NON_RECYCLABLE',
+  'HAZARDOUS',
   'MIXED',
   'UNKNOWN',
 ]);

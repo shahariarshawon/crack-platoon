@@ -1,5 +1,5 @@
-import { PickupStatus, VanStatus } from '@prisma/client';
-import { ServerEventNames } from '@smart-waste/shared';
+import { PickupStatus, VanStatus, VanTripStatus } from '@prisma/client';
+import { ApiErrorCode, ServerEventNames } from '@smart-waste/shared';
 import prisma from '../../db/prisma.js';
 import { AppError } from '../../utils/customError.js';
 import { RealtimePublisher } from '../../realtime/realtime-publisher.js';
@@ -14,7 +14,7 @@ export class STSService {
 
     const sts = user?.sts || (await prisma.sTS.findFirst());
     if (!sts) {
-      throw AppError.notFound('No STS station found');
+      throw AppError.notFound('No STS station found', ApiErrorCode.RESOURCE_NOT_FOUND);
     }
 
     const fullness = Math.min(100, Math.round((sts.currentWaste / sts.capacityKg) * 100));
@@ -59,7 +59,15 @@ export class STSService {
 
     const sts = manager?.sts || (await prisma.sTS.findFirst());
     if (!sts) {
-      throw AppError.notFound('STS station not found');
+      throw AppError.notFound('STS station not found', ApiErrorCode.RESOURCE_NOT_FOUND);
+    }
+
+    // Capacity overflow check
+    if (sts.currentWaste + input.actualReceivedAmount > sts.capacityKg) {
+      throw AppError.badRequest(
+        `STS station overflow: Receiving ${input.actualReceivedAmount}kg exceeds maximum capacity (${sts.capacityKg}kg). Current waste: ${sts.currentWaste}kg.`,
+        ApiErrorCode.VALIDATION_ERROR
+      );
     }
 
     const van = await prisma.manualVan.findFirst({
@@ -68,7 +76,15 @@ export class STSService {
     });
 
     if (!van) {
-      throw AppError.notFound('Van not found or has zero current load');
+      throw AppError.notFound('Van not found or has zero current load', ApiErrorCode.RESOURCE_NOT_FOUND);
+    }
+
+    // Prevent duplicate verification for the same van trip if van current load is 0
+    if (van.currentLoad <= 0) {
+      throw AppError.conflict(
+        'Duplicate verification prevented: Van current load is zero or already verified.',
+        ApiErrorCode.DUPLICATE_RESOURCE
+      );
     }
 
     const reportedAmount = van.currentLoad;
@@ -93,6 +109,12 @@ export class STSService {
           tripCount: { increment: 1 },
           status: VanStatus.IDLE,
         },
+      });
+
+      // Update active van trips to COMPLETED
+      await tx.vanTrip.updateMany({
+        where: { vanId: van.id, status: { in: [VanTripStatus.COLLECTING, VanTripStatus.RETURNING_TO_STS, VanTripStatus.WAITING_STS_VERIFICATION] } },
+        data: { status: VanTripStatus.COMPLETED, endTime: new Date(), collectedKg: input.actualReceivedAmount },
       });
 
       // 3. Update STS current waste
@@ -204,7 +226,7 @@ export class STSService {
   ) {
     const sts = await prisma.sTS.findUnique({ where: { id: stsId } });
     if (!sts) {
-      throw AppError.notFound('STS station not found');
+      throw AppError.notFound('STS station not found', ApiErrorCode.RESOURCE_NOT_FOUND);
     }
 
     const existingPending = await prisma.truckRequest.findFirst({
@@ -212,7 +234,7 @@ export class STSService {
     });
 
     if (existingPending) {
-      throw AppError.conflict('An active truck request already exists for this STS');
+      throw AppError.conflict('An active truck request already exists for this STS', ApiErrorCode.DUPLICATE_RESOURCE);
     }
 
     const request = await prisma.$transaction(async (tx) => {

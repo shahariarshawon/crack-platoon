@@ -1,5 +1,5 @@
 import { PickupStatus, UserRole, WasteType } from '@prisma/client';
-import { ServerEventNames } from '@smart-waste/shared';
+import { ApiErrorCode, ServerEventNames } from '@smart-waste/shared';
 import prisma from '../../db/prisma.js';
 import { AppError } from '../../utils/customError.js';
 import { QRService } from '../qr/qr.service.js';
@@ -61,8 +61,10 @@ export class PickupsService {
     });
 
     if (existingActive) {
-      throw AppError.conflict('An active pickup request already exists for your house.');
+      throw AppError.conflict('An active pickup request already exists for your house.', ApiErrorCode.ACTIVE_PICKUP_EXISTS);
     }
+
+    const estimatedKg = (input as any).estimatedAmount ?? (input as any).estimatedKg ?? 5;
 
     const pickup = await prisma.$transaction(async (tx: any) => {
       const created = await tx.pickupRequest.create({
@@ -70,7 +72,7 @@ export class PickupsService {
           houseId: house.id,
           requesterId: userId,
           wasteType: input.wasteType,
-          estimatedKg: input.estimatedAmount,
+          estimatedKg,
           notes: input.note,
           status: PickupStatus.PENDING,
         },
@@ -99,9 +101,9 @@ export class PickupsService {
       estimatedKg: pickup.estimatedKg,
       status: pickup.status,
       requesterId: pickup.requesterId,
-      requesterName: pickup.requester.name,
+      requesterName: pickup.requester?.name || 'Citizen',
       houseAddress: house.address,
-      updatedAt: pickup.updatedAt.toISOString(),
+      updatedAt: pickup.updatedAt ? pickup.updatedAt.toISOString() : new Date().toISOString(),
     };
 
     RealtimePublisher.publishToArea(house.areaId, ServerEventNames.PICKUP_CREATED, 'PickupRequest', pickup.id, payload, userId);

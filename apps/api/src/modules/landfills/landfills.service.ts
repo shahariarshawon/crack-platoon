@@ -1,5 +1,5 @@
 import { TruckStatus, TruckTripStatus } from '@prisma/client';
-import { ServerEventNames } from '@smart-waste/shared';
+import { ApiErrorCode, ServerEventNames } from '@smart-waste/shared';
 import prisma from '../../db/prisma.js';
 import { AppError } from '../../utils/customError.js';
 import { RealtimePublisher } from '../../realtime/realtime-publisher.js';
@@ -21,7 +21,14 @@ export class LandfillsService {
     });
 
     if (!trip) {
-      throw AppError.notFound('Active truck trip not found');
+      throw AppError.notFound('Active truck trip not found', ApiErrorCode.RESOURCE_NOT_FOUND);
+    }
+
+    if (trip.status === TruckTripStatus.COMPLETED) {
+      throw AppError.conflict(
+        'Duplicate receiving prevented: This truck trip has already been completed.',
+        ApiErrorCode.DUPLICATE_RESOURCE
+      );
     }
 
     const stsWeight = trip.loadedKg;
@@ -74,7 +81,23 @@ export class LandfillsService {
         },
       });
 
-      // 6. Record Discrepancy if difference > 50kg
+      // 6. Record driver hours (Approx 1.5 hours per trip)
+      if (trip.truck.driverId) {
+        const startOfDay = new Date();
+        startOfDay.setHours(0, 0, 0, 0);
+
+        await tx.truckDriverHours.create({
+          data: {
+            driverId: trip.truck.driverId,
+            date: startOfDay,
+            startTime: trip.createdAt,
+            endTime: new Date(),
+            totalHours: 1.5,
+          },
+        });
+      }
+
+      // 7. Record Discrepancy if difference > 50kg
       if (discrepancyKg > 50) {
         await tx.wasteDiscrepancy.create({
           data: {

@@ -1,5 +1,5 @@
 import { ComplaintStatus, UserRole } from '@prisma/client';
-import { ServerEventNames } from '@smart-waste/shared';
+import { ApiErrorCode, ServerEventNames } from '@smart-waste/shared';
 import prisma from '../../db/prisma.js';
 import { AppError } from '../../utils/customError.js';
 import { RealtimePublisher } from '../../realtime/realtime-publisher.js';
@@ -90,6 +90,46 @@ export class ComplaintsService {
     return complaint;
   }
 
+  public async assignComplaint(
+    assignerId: string,
+    complaintId: string,
+    assignedToId: string
+  ) {
+    const complaint = await prisma.complaint.findUnique({ where: { id: complaintId } });
+
+    if (!complaint) {
+      throw AppError.notFound('Complaint not found', ApiErrorCode.RESOURCE_NOT_FOUND);
+    }
+
+    const assignedUser = await prisma.user.findUnique({ where: { id: assignedToId } });
+    if (!assignedUser) {
+      throw AppError.notFound('Assigned user not found', ApiErrorCode.RESOURCE_NOT_FOUND);
+    }
+
+    const updated = await prisma.$transaction(async (tx) => {
+      const res = await tx.complaint.update({
+        where: { id: complaintId },
+        data: {
+          assignedToId,
+          status: ComplaintStatus.ASSIGNED,
+        },
+      });
+
+      await tx.complaintHistory.create({
+        data: {
+          complaintId,
+          status: ComplaintStatus.ASSIGNED,
+          comment: `Assigned to ${assignedUser.name} (${assignedUser.role})`,
+          updatedById: assignerId,
+        },
+      });
+
+      return res;
+    });
+
+    return updated;
+  }
+
   public async updateComplaintStatus(
     updaterId: string,
     complaintId: string,
@@ -98,13 +138,25 @@ export class ComplaintsService {
     const complaint = await prisma.complaint.findUnique({ where: { id: complaintId } });
 
     if (!complaint) {
-      throw AppError.notFound('Complaint not found');
+      throw AppError.notFound('Complaint not found', ApiErrorCode.RESOURCE_NOT_FOUND);
+    }
+
+    // Invalid transition check: cannot resolve without comment or reopen without prior resolution
+    if (complaint.status === ComplaintStatus.RESOLVED && input.status === ComplaintStatus.SUBMITTED) {
+      throw AppError.badRequest(
+        'Invalid status transition: RESOLVED complaints must be REOPENED before returning to SUBMITTED',
+        ApiErrorCode.INVALID_STATUS_TRANSITION
+      );
     }
 
     const updated = await prisma.$transaction(async (tx) => {
       const res = await tx.complaint.update({
         where: { id: complaintId },
-        data: { status: input.status },
+        data: {
+          status: input.status,
+          ...(input.status === ComplaintStatus.RESOLVED ? { resolvedAt: new Date() } : {}),
+          ...(input.status === ComplaintStatus.REOPENED ? { reopenedAt: new Date() } : {}),
+        },
       });
 
       await tx.complaintHistory.create({

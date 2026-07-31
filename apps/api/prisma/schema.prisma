@@ -33,10 +33,9 @@ enum WasteType {
 }
 
 enum SeparationStatus {
-  SEPARATED
-  PARTIALLY_SEPARATED
-  MIXED
-  UNVERIFIED
+  PROPERLY_SEPARATED
+  IMPROPERLY_SEPARATED
+  UNABLE_TO_VERIFY
 }
 
 enum PickupStatus {
@@ -105,6 +104,8 @@ enum ComplaintStatus {
   IN_PROGRESS
   RESOLVED
   REOPENED
+  PENDING
+  REJECTED
 }
 
 enum RewardStatus {
@@ -349,7 +350,7 @@ model HouseQRCode {
   version   Int      @default(1)
   isActive  Boolean  @default(true)
   createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  updatedAt DateTime @default(now()) @updatedAt
 
   scanEvents QRScanEvent[]
 
@@ -388,7 +389,7 @@ model PickupRequest {
   requesterId      String
   requester        User             @relation(fields: [requesterId], references: [id], onDelete: Cascade)
   wasteType        WasteType        @default(MIXED)
-  separationStatus SeparationStatus @default(UNVERIFIED)
+  separationStatus SeparationStatus @default(UNABLE_TO_VERIFY)
   estimatedKg      Float            @default(5)
   status           PickupStatus     @default(PENDING)
   notes            String?
@@ -419,7 +420,7 @@ model WasteScan {
   model                 String         @default("gemini-2.5-flash")
   detectedWasteType     WasteType      @default(UNKNOWN)
   wasteType             WasteType      @default(MIXED)
-  separationStatus      SeparationStatus @default(UNVERIFIED)
+  separationStatus      SeparationStatus @default(UNABLE_TO_VERIFY)
   weightKg              Float          @default(0)
   confidence            Float          @default(0)
   detectedItems         Json?
