@@ -1,0 +1,22 @@
+{
+  "name": "smart-waste-management",
+  "version": "0.1.0",
+  "private": true,
+  "description": "AI-assisted waste management and accountability system for Bangladesh",
+  "scripts": {
+    "dev": "pnpm --parallel --filter @smart-waste/web --filter @smart-waste/api run dev",
+    "dev:web": "pnpm --filter @smart-waste/web run dev",
+    "dev:api": "pnpm --filter @smart-waste/api run dev",
+    "build": "pnpm -r --if-present run build",
+    "lint": "pnpm -r --if-present run lint",
+    "typecheck": "pnpm -r --if-present run typecheck",
+    "test": "pnpm -r --if-present run test",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "db:generate": "pnpm --filter @smart-waste/api run prisma:generate",
+    "db:migrate": "pnpm --filter @smart-waste/api run db:migrate",
+    "db:deploy": "pnpm --filter @smart-waste/api run db:deploy",
+    "db:studio": "pnpm --filter @smart-waste/api run db:studio",
+    "db:seed": "pnpm --filter @smart-waste/api run db:seed"
+  }
+}
