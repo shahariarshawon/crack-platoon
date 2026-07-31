@@ -1,7 +1,9 @@
 import { ComplaintStatus, UserRole } from '@prisma/client';
-
+import { ServerEventNames } from '@smart-waste/shared';
 import prisma from '../../db/prisma.js';
 import { AppError } from '../../utils/customError.js';
+import { RealtimePublisher } from '../../realtime/realtime-publisher.js';
+import { NotificationService } from '../../services/notification.service.js';
 
 export class ComplaintsService {
   public async getComplaints(userId: string, role: UserRole) {
@@ -35,8 +37,8 @@ export class ComplaintsService {
   ) {
     const user = await prisma.user.findUnique({ where: { id: userId } });
 
-    return prisma.$transaction(async (tx) => {
-      const complaint = await tx.complaint.create({
+    const complaint = await prisma.$transaction(async (tx) => {
+      const created = await tx.complaint.create({
         data: {
           userId,
           title: `Issue: ${input.category.replace(/_/g, ' ')}`,
@@ -49,7 +51,7 @@ export class ComplaintsService {
 
       await tx.complaintHistory.create({
         data: {
-          complaintId: complaint.id,
+          complaintId: created.id,
           status: ComplaintStatus.PENDING,
           comment: 'Complaint submitted by citizen',
           updatedById: userId,
@@ -61,12 +63,31 @@ export class ComplaintsService {
           userId,
           action: 'CREATE_COMPLAINT',
           entity: 'Complaint',
-          entityId: complaint.id,
+          entityId: created.id,
         },
       });
 
-      return complaint;
+      return created;
     });
+
+    const payload = {
+      complaintId: complaint.id,
+      title: complaint.title,
+      category: complaint.category,
+      status: complaint.status,
+      userId: complaint.userId,
+      areaId: complaint.areaId,
+      updatedAt: complaint.updatedAt.toISOString(),
+    };
+
+    RealtimePublisher.publishToUser(userId, ServerEventNames.COMPLAINT_CREATED, 'Complaint', complaint.id, payload, userId);
+    if (complaint.areaId) {
+      RealtimePublisher.publishToArea(complaint.areaId, ServerEventNames.COMPLAINT_CREATED, 'Complaint', complaint.id, payload, userId);
+    }
+    RealtimePublisher.publishToRole('AREA_HEAD', ServerEventNames.COMPLAINT_CREATED, 'Complaint', complaint.id, payload, userId);
+    RealtimePublisher.publishToRole('MAYOR', ServerEventNames.COMPLAINT_CREATED, 'Complaint', complaint.id, payload, userId);
+
+    return complaint;
   }
 
   public async updateComplaintStatus(
@@ -80,8 +101,8 @@ export class ComplaintsService {
       throw AppError.notFound('Complaint not found');
     }
 
-    return prisma.$transaction(async (tx) => {
-      const updated = await tx.complaint.update({
+    const updated = await prisma.$transaction(async (tx) => {
+      const res = await tx.complaint.update({
         where: { id: complaintId },
         data: { status: input.status },
       });
@@ -95,16 +116,37 @@ export class ComplaintsService {
         },
       });
 
-      await tx.notification.create({
-        data: {
-          userId: complaint.userId,
-          title: 'Complaint Status Updated',
-          message: `Your complaint "${complaint.title}" is now ${input.status}. Comment: ${input.comment}`,
-        },
+      await NotificationService.createNotification({
+        userId: complaint.userId,
+        type: 'COMPLAINT_UPDATED',
+        title: 'Complaint Status Updated',
+        message: `Your complaint "${complaint.title}" is now ${input.status}. Comment: ${input.comment}`,
+        data: { complaintId, status: input.status, comment: input.comment },
+        relatedEntityType: 'Complaint',
+        relatedEntityId: complaintId,
       });
 
-      return updated;
+      return res;
     });
+
+    const payload = {
+      complaintId: updated.id,
+      title: updated.title,
+      category: updated.category,
+      status: updated.status,
+      userId: updated.userId,
+      areaId: updated.areaId,
+      comment: input.comment,
+      updatedAt: updated.updatedAt.toISOString(),
+    };
+
+    RealtimePublisher.publishToUser(updated.userId, ServerEventNames.COMPLAINT_UPDATED, 'Complaint', updated.id, payload, updaterId);
+    if (updated.areaId) {
+      RealtimePublisher.publishToArea(updated.areaId, ServerEventNames.COMPLAINT_UPDATED, 'Complaint', updated.id, payload, updaterId);
+    }
+    RealtimePublisher.publishToRole('AREA_HEAD', ServerEventNames.COMPLAINT_UPDATED, 'Complaint', updated.id, payload, updaterId);
+
+    return updated;
   }
 }
 

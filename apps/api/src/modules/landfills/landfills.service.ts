@@ -1,7 +1,8 @@
 import { TruckStatus } from '@prisma/client';
-
+import { ServerEventNames } from '@smart-waste/shared';
 import prisma from '../../db/prisma.js';
 import { AppError } from '../../utils/customError.js';
+import { RealtimePublisher } from '../../realtime/realtime-publisher.js';
 
 export class LandfillsService {
   public async receiveTruck(
@@ -23,7 +24,7 @@ export class LandfillsService {
     const stsWeight = trip.loadedKg;
     const discrepancyKg = Math.abs(stsWeight - input.actualReceivedAmount);
 
-    return prisma.$transaction(async (tx) => {
+    const result = await prisma.$transaction(async (tx) => {
       // 1. Create Landfill Waste Entry
       const entry = await tx.landfillWasteEntry.create({
         data: {
@@ -62,7 +63,7 @@ export class LandfillsService {
       });
 
       // 5. Deduct waste from STS current waste
-      await tx.sTS.update({
+      const updatedSts = await tx.sTS.update({
         where: { id: trip.stsId },
         data: {
           currentWaste: { decrement: stsWeight },
@@ -97,10 +98,56 @@ export class LandfillsService {
         entry,
         trip: updatedTrip,
         truck: updatedTruck,
+        sts: updatedSts,
         landfill: updatedLandfill,
         discrepancyKg,
       };
     });
+
+    // Real-time Event Publication AFTER DB Transaction
+    const truckPayload = {
+      truckId: result.truck.id,
+      truckNo: trip.truck.truckNo,
+      status: result.truck.status,
+      currentLoadKg: 0,
+      capacityKg: trip.truck.capacityKg,
+      landfillId: trip.landfillId,
+      updatedAt: result.truck.updatedAt.toISOString(),
+    };
+
+    const stsFullness = Math.min(100, Math.round((result.sts.currentWaste / result.sts.capacityKg) * 100));
+    const stsCapacityPayload = {
+      stsId: result.sts.id,
+      name: result.sts.name,
+      code: result.sts.code,
+      areaId: result.sts.areaId,
+      currentWasteKg: result.sts.currentWaste,
+      capacityKg: result.sts.capacityKg,
+      availableCapacityKg: Math.max(0, result.sts.capacityKg - result.sts.currentWaste),
+      fullnessPercentage: stsFullness,
+      status: (stsFullness >= 85 ? 'NEAR_FULL' : stsFullness >= 70 ? 'WARNING' : 'NORMAL') as any,
+      updatedAt: result.sts.updatedAt.toISOString(),
+    };
+
+    RealtimePublisher.publishToTruck(result.truck.id, ServerEventNames.TRUCK_STATUS_UPDATED, 'Truck', result.truck.id, truckPayload, managerId);
+    RealtimePublisher.publishToLandfill(trip.landfillId, ServerEventNames.TRUCK_STATUS_UPDATED, 'Truck', result.truck.id, truckPayload, managerId);
+    RealtimePublisher.publishToSTS(trip.stsId, ServerEventNames.TRUCK_STATUS_UPDATED, 'Truck', result.truck.id, truckPayload, managerId);
+    RealtimePublisher.publishToRole('MAYOR', ServerEventNames.TRUCK_STATUS_UPDATED, 'Truck', result.truck.id, truckPayload, managerId);
+
+    // Update STS capacity
+    RealtimePublisher.publishToSTS(trip.stsId, ServerEventNames.STS_CAPACITY_UPDATED, 'STS', result.sts.id, stsCapacityPayload, managerId);
+    RealtimePublisher.publishToArea(result.sts.areaId, ServerEventNames.STS_CAPACITY_UPDATED, 'STS', result.sts.id, stsCapacityPayload, managerId);
+
+    // Complete truck request
+    RealtimePublisher.publishToSTS(trip.stsId, ServerEventNames.TRUCK_REQUEST_COMPLETED, 'TruckTrip', result.trip.id, {
+      tripId: result.trip.id,
+      truckId: result.truck.id,
+      landfillId: trip.landfillId,
+      unloadedKg: input.actualReceivedAmount,
+      updatedAt: new Date().toISOString(),
+    }, managerId);
+
+    return result;
   }
 
   public async getReceivingHistory(userId: string) {

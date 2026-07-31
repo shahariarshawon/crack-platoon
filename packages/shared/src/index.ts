@@ -22,3 +22,5 @@ export * from './location/location.schema.js';
 export * from './location/location.types.js';
 export * from './routes/route.schema.js';
 export * from './routes/route.types.js';
+export * from './realtime/index.js';
+

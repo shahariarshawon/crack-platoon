@@ -1,7 +1,9 @@
 import { PickupStatus, TruckStatus } from '@prisma/client';
-
+import { ServerEventNames } from '@smart-waste/shared';
 import prisma from '../../db/prisma.js';
 import { AppError } from '../../utils/customError.js';
+import { RealtimePublisher } from '../../realtime/realtime-publisher.js';
+import { NotificationService } from '../../services/notification.service.js';
 
 export class TrucksService {
   public async getTrucks() {
@@ -71,7 +73,7 @@ export class TrucksService {
       throw AppError.notFound('Landfill not found');
     }
 
-    return prisma.$transaction(async (tx) => {
+    const result = await prisma.$transaction(async (tx) => {
       // 1. Create TruckTrip
       const trip = await tx.truckTrip.create({
         data: {
@@ -93,7 +95,7 @@ export class TrucksService {
       });
 
       // 3. Update truck request status
-      await tx.truckRequest.update({
+      const updatedRequest = await tx.truckRequest.update({
         where: { id: input.truckRequestId },
         data: { status: PickupStatus.IN_PROGRESS },
       });
@@ -112,8 +114,56 @@ export class TrucksService {
       return {
         trip,
         truck: updatedTruck,
+        request: updatedRequest,
       };
     });
+
+    // Real-time Event Publication AFTER DB Transaction
+    const requestPayload = {
+      requestId: result.request.id,
+      stsId: result.request.stsId,
+      stsName: truckRequest.sts.name,
+      requestedKg: result.request.requestedKg,
+      urgency: result.request.urgency,
+      status: result.request.status,
+      createdAt: result.request.createdAt.toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+
+    const truckPayload = {
+      truckId: result.truck.id,
+      truckNo: truck.truckNo,
+      status: result.truck.status,
+      currentLoadKg: result.truck.currentLoad,
+      capacityKg: truck.capacityKg,
+      landfillId: landfill.id,
+      driverId: truck.driverId,
+      driverName: truck.driver?.name,
+      updatedAt: result.truck.updatedAt.toISOString(),
+    };
+
+    RealtimePublisher.publishToSTS(truckRequest.stsId, ServerEventNames.TRUCK_REQUEST_ASSIGNED, 'TruckRequest', result.request.id, requestPayload, managerId);
+    RealtimePublisher.publishToLandfill(landfill.id, ServerEventNames.TRUCK_REQUEST_ASSIGNED, 'TruckRequest', result.request.id, requestPayload, managerId);
+    RealtimePublisher.publishToTruck(truck.id, ServerEventNames.TRUCK_REQUEST_ASSIGNED, 'TruckRequest', result.request.id, requestPayload, managerId);
+
+    RealtimePublisher.publishToTruck(truck.id, ServerEventNames.TRUCK_STATUS_UPDATED, 'Truck', truck.id, truckPayload, managerId);
+    RealtimePublisher.publishToSTS(truckRequest.stsId, ServerEventNames.TRUCK_STATUS_UPDATED, 'Truck', truck.id, truckPayload, managerId);
+    RealtimePublisher.publishToLandfill(landfill.id, ServerEventNames.TRUCK_STATUS_UPDATED, 'Truck', truck.id, truckPayload, managerId);
+    RealtimePublisher.publishToRole('MAYOR', ServerEventNames.TRUCK_STATUS_UPDATED, 'Truck', truck.id, truckPayload, managerId);
+
+    if (truck.driverId) {
+      await NotificationService.createNotification({
+        userId: truck.driverId,
+        type: 'TRUCK_ASSIGNED',
+        title: 'New Dispatch Assignment',
+        message: `You have been assigned to collect ${truckRequest.requestedKg}kg from ${truckRequest.sts.name}.`,
+        data: { tripId: result.trip.id, stsId: truckRequest.stsId },
+        relatedEntityType: 'TruckTrip',
+        relatedEntityId: result.trip.id,
+      });
+    }
+
+    return result;
   }
 }
 

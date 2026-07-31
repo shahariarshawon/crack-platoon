@@ -1,10 +1,11 @@
 import { PickupStatus, UserRole, WasteType } from '@prisma/client';
+import { ServerEventNames } from '@smart-waste/shared';
 import prisma from '../../db/prisma.js';
 import { AppError } from '../../utils/customError.js';
 import { QRService } from '../qr/qr.service.js';
 import { calculateHaversineDistanceMeters } from '../../utils/geo.utils.js';
 import { NotificationService } from '../../services/notification.service.js';
-import { emitToUser, emitToRole } from '../../services/socket.service.js';
+import { RealtimePublisher } from '../../realtime/realtime-publisher.js';
 
 export class PickupsService {
   public async getPickups(userId: string, role: UserRole) {
@@ -73,7 +74,7 @@ export class PickupsService {
           notes: input.note,
           status: PickupStatus.PENDING,
         },
-        include: { house: true },
+        include: { house: true, requester: true },
       });
 
       await tx.auditLog.create({
@@ -89,8 +90,26 @@ export class PickupsService {
       return created;
     });
 
-    // Notify Area / Driver
-    emitToRole('VAN_DRIVER', 'pickup:updated', { pickupId: pickup.id, status: 'PENDING' });
+    // Real-time Event Publication AFTER DB Transaction
+    const payload = {
+      pickupId: pickup.id,
+      houseId: pickup.houseId,
+      areaId: house.areaId,
+      wasteType: pickup.wasteType,
+      estimatedKg: pickup.estimatedKg,
+      status: pickup.status,
+      requesterId: pickup.requesterId,
+      requesterName: pickup.requester.name,
+      houseAddress: house.address,
+      updatedAt: pickup.updatedAt.toISOString(),
+    };
+
+    RealtimePublisher.publishToArea(house.areaId, ServerEventNames.PICKUP_CREATED, 'PickupRequest', pickup.id, payload, userId);
+    RealtimePublisher.publishToHouse(house.id, ServerEventNames.PICKUP_CREATED, 'PickupRequest', pickup.id, payload, userId);
+    RealtimePublisher.publishToUser(userId, ServerEventNames.PICKUP_CREATED, 'PickupRequest', pickup.id, payload, userId);
+    RealtimePublisher.publishToRole('VAN_DRIVER', ServerEventNames.PICKUP_CREATED, 'PickupRequest', pickup.id, payload, userId);
+    RealtimePublisher.publishToRole('MAYOR', ServerEventNames.PICKUP_CREATED, 'PickupRequest', pickup.id, payload, userId);
+    RealtimePublisher.publishToRole('AREA_HEAD', ServerEventNames.PICKUP_CREATED, 'PickupRequest', pickup.id, payload, userId);
 
     return pickup;
   }
@@ -98,6 +117,7 @@ export class PickupsService {
   public async cancelPickup(userId: string, pickupId: string) {
     const pickup = await prisma.pickupRequest.findUnique({
       where: { id: pickupId },
+      include: { house: true },
     });
 
     if (!pickup) {
@@ -117,7 +137,20 @@ export class PickupsService {
       data: { status: PickupStatus.CANCELLED },
     });
 
-    emitToUser(pickup.requesterId, 'pickup:updated', { pickupId, status: 'CANCELLED' });
+    const payload = {
+      pickupId: updated.id,
+      houseId: updated.houseId,
+      areaId: pickup.house.areaId,
+      wasteType: updated.wasteType,
+      status: updated.status,
+      requesterId: updated.requesterId,
+      updatedAt: updated.updatedAt.toISOString(),
+    };
+
+    RealtimePublisher.publishToUser(updated.requesterId, ServerEventNames.PICKUP_CANCELLED, 'PickupRequest', updated.id, payload, userId);
+    RealtimePublisher.publishToHouse(updated.houseId, ServerEventNames.PICKUP_CANCELLED, 'PickupRequest', updated.id, payload, userId);
+    RealtimePublisher.publishToArea(pickup.house.areaId, ServerEventNames.PICKUP_CANCELLED, 'PickupRequest', updated.id, payload, userId);
+    RealtimePublisher.publishToRole('VAN_DRIVER', ServerEventNames.PICKUP_CANCELLED, 'PickupRequest', updated.id, payload, userId);
 
     return updated;
   }
@@ -135,7 +168,7 @@ export class PickupsService {
       actualWasteType: WasteType;
       separationStatus: string;
       idempotencyKey?: string;
-    }
+    },
   ) {
     // 1. Idempotency Check
     if (input.idempotencyKey) {
@@ -219,7 +252,7 @@ export class PickupsService {
     }
 
     // 6. Execute Single Prisma Transaction
-    return prisma.$transaction(async (tx: any) => {
+    const result = await prisma.$transaction(async (tx: any) => {
       // Update Pickup Status
       const updatedPickup = await tx.pickupRequest.update({
         where: { id: pickupId },
@@ -278,8 +311,9 @@ export class PickupsService {
         },
       });
 
-      // Reward points only awarded if separation is PROPERLY_SEPARATED by driver verification
+      // Reward points only awarded if separation is PROPERLY_SEPARATED
       let rewardPoints = 0;
+      let updatedRewardAccount = null;
       if (input.separationStatus === 'PROPERLY_SEPARATED') {
         rewardPoints = 20;
         let rewardAccount = await tx.rewardAccount.findUnique({
@@ -292,7 +326,7 @@ export class PickupsService {
           });
         }
 
-        await tx.rewardAccount.update({
+        updatedRewardAccount = await tx.rewardAccount.update({
           where: { id: rewardAccount.id },
           data: {
             balancePoints: { increment: rewardPoints },
@@ -327,7 +361,7 @@ export class PickupsService {
         },
       });
 
-      // Save & Emit Notifications
+      // Save Notifications
       await NotificationService.createNotification({
         userId: pickup.requesterId,
         type: 'PICKUP_COMPLETED',
@@ -350,17 +384,63 @@ export class PickupsService {
         });
       }
 
-      emitToUser(pickup.requesterId, 'pickup:updated', { pickupId, status: 'COMPLETED' });
-      emitToUser(driverId, 'van:load-updated', { vanId: van.id, currentLoad: updatedVan.currentLoad });
-
       return {
         pickup: updatedPickup,
         van: updatedVan,
         rewardPoints,
+        rewardAccount: updatedRewardAccount,
         verificationMethod,
         distanceMeters,
       };
     });
+
+    // Real-time Event Publication AFTER DB Transaction succeeds
+    const pickupPayload = {
+      pickupId: result.pickup.id,
+      houseId: result.pickup.houseId,
+      areaId: pickup.house.areaId,
+      wasteType: result.pickup.wasteType,
+      status: result.pickup.status,
+      requesterId: pickup.requesterId,
+      updatedAt: result.pickup.updatedAt.toISOString(),
+    };
+
+    const vanPayload = {
+      vanId: van.id,
+      vanNo: van.vanNo,
+      status: result.van.status,
+      currentLoadKg: result.van.currentLoad,
+      maxLoadKg: van.maxLoadKg,
+      areaId: van.areaId,
+      stsId: van.stsId,
+      updatedAt: result.van.updatedAt.toISOString(),
+    };
+
+    RealtimePublisher.publishToHouse(result.pickup.houseId, ServerEventNames.PICKUP_COMPLETED, 'PickupRequest', result.pickup.id, pickupPayload, driverId);
+    RealtimePublisher.publishToUser(pickup.requesterId, ServerEventNames.PICKUP_COMPLETED, 'PickupRequest', result.pickup.id, pickupPayload, driverId);
+    RealtimePublisher.publishToVan(van.id, ServerEventNames.PICKUP_COMPLETED, 'PickupRequest', result.pickup.id, pickupPayload, driverId);
+    RealtimePublisher.publishToArea(van.areaId, ServerEventNames.PICKUP_COMPLETED, 'PickupRequest', result.pickup.id, pickupPayload, driverId);
+    RealtimePublisher.publishToSTS(van.stsId, ServerEventNames.PICKUP_COMPLETED, 'PickupRequest', result.pickup.id, pickupPayload, driverId);
+
+    // Emit Van Load update
+    RealtimePublisher.publishToVan(van.id, ServerEventNames.VAN_LOAD_UPDATED, 'ManualVan', van.id, vanPayload, driverId);
+    RealtimePublisher.publishToSTS(van.stsId, ServerEventNames.VAN_LOAD_UPDATED, 'ManualVan', van.id, vanPayload, driverId);
+    RealtimePublisher.publishToArea(van.areaId, ServerEventNames.VAN_LOAD_UPDATED, 'ManualVan', van.id, vanPayload, driverId);
+
+    // Emit Reward update if points earned
+    if (result.rewardAccount) {
+      const rewardPayload = {
+        userId: pickup.requesterId,
+        balancePoints: result.rewardAccount.balancePoints,
+        totalEarned: result.rewardAccount.totalEarned,
+        pointsAdded: result.rewardPoints,
+        updatedAt: result.rewardAccount.updatedAt.toISOString(),
+      };
+      RealtimePublisher.publishToUser(pickup.requesterId, ServerEventNames.REWARD_UPDATED, 'RewardAccount', result.rewardAccount.id, rewardPayload, driverId);
+      RealtimePublisher.publishToHouse(pickup.houseId, ServerEventNames.REWARD_UPDATED, 'RewardAccount', result.rewardAccount.id, rewardPayload, driverId);
+    }
+
+    return result;
   }
 }
 

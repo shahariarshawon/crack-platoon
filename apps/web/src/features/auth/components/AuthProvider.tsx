@@ -11,6 +11,7 @@ export type AuthStatus = 'initializing' | 'authenticated' | 'unauthenticated';
 
 interface AuthContextType {
   user: UserDto | null;
+  token: string | null;
   status: AuthStatus;
   isLoading: boolean;
   login: (input: LoginInput) => Promise<void>;
@@ -70,6 +71,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     <AuthContext.Provider
       value={{
         user,
+        token: tokenStore.getToken(),
         status,
         isLoading: status === 'initializing',
         login,

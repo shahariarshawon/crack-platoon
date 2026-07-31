@@ -1,7 +1,9 @@
 import { PickupStatus, VanStatus } from '@prisma/client';
-
+import { ServerEventNames } from '@smart-waste/shared';
 import prisma from '../../db/prisma.js';
 import { AppError } from '../../utils/customError.js';
+import { RealtimePublisher } from '../../realtime/realtime-publisher.js';
+import { NotificationService } from '../../services/notification.service.js';
 
 export class STSService {
   public async getOverview(userId: string) {
@@ -72,7 +74,7 @@ export class STSService {
     const reportedAmount = van.currentLoad;
     const discrepancyKg = Math.abs(reportedAmount - input.actualReceivedAmount);
 
-    return prisma.$transaction(async (tx) => {
+    const result = await prisma.$transaction(async (tx) => {
       // 1. Create STS waste entry
       const entry = await tx.sTSWasteEntry.create({
         data: {
@@ -102,8 +104,9 @@ export class STSService {
       });
 
       // 4. Create WasteDiscrepancy record if discrepancy > 20kg
+      let createdDiscrepancy = null;
       if (discrepancyKg > 20) {
-        await tx.wasteDiscrepancy.create({
+        createdDiscrepancy = await tx.wasteDiscrepancy.create({
           data: {
             location: sts.name,
             reportedKg: reportedAmount,
@@ -130,8 +133,68 @@ export class STSService {
         van: updatedVan,
         sts: updatedSts,
         discrepancyKg,
+        createdDiscrepancy,
       };
     });
+
+    // Compute Capacity details
+    const fullness = Math.min(100, Math.round((result.sts.currentWaste / result.sts.capacityKg) * 100));
+    let capacityStatus: 'NORMAL' | 'WARNING' | 'NEAR_FULL' | 'FULL' = 'NORMAL';
+    if (fullness >= 100) capacityStatus = 'FULL';
+    else if (fullness >= 85) capacityStatus = 'NEAR_FULL';
+    else if (fullness >= 70) capacityStatus = 'WARNING';
+
+    const capacityPayload = {
+      stsId: sts.id,
+      name: sts.name,
+      code: sts.code,
+      areaId: sts.areaId,
+      currentWasteKg: result.sts.currentWaste,
+      capacityKg: sts.capacityKg,
+      availableCapacityKg: Math.max(0, sts.capacityKg - result.sts.currentWaste),
+      fullnessPercentage: fullness,
+      status: capacityStatus,
+      updatedAt: result.sts.updatedAt.toISOString(),
+    };
+
+    // Emit real-time events AFTER DB transaction
+    RealtimePublisher.publishToSTS(sts.id, ServerEventNames.STS_CAPACITY_UPDATED, 'STS', sts.id, capacityPayload, managerId);
+    RealtimePublisher.publishToArea(sts.areaId, ServerEventNames.STS_CAPACITY_UPDATED, 'STS', sts.id, capacityPayload, managerId);
+    RealtimePublisher.publishToRole('MAYOR', ServerEventNames.STS_CAPACITY_UPDATED, 'STS', sts.id, capacityPayload, managerId);
+    RealtimePublisher.publishToRole('AREA_HEAD', ServerEventNames.STS_CAPACITY_UPDATED, 'STS', sts.id, capacityPayload, managerId);
+    RealtimePublisher.publishToRole('LANDFILL_MANAGER', ServerEventNames.STS_CAPACITY_UPDATED, 'STS', sts.id, capacityPayload, managerId);
+
+    if (capacityStatus === 'NEAR_FULL' || capacityStatus === 'FULL') {
+      RealtimePublisher.publishToSTS(sts.id, ServerEventNames.STS_NEAR_FULL, 'STS', sts.id, capacityPayload, managerId);
+      RealtimePublisher.publishToRole('MAYOR', ServerEventNames.STS_NEAR_FULL, 'STS', sts.id, capacityPayload, managerId);
+      RealtimePublisher.publishToRole('AREA_HEAD', ServerEventNames.STS_NEAR_FULL, 'STS', sts.id, capacityPayload, managerId);
+    }
+
+    // Van load reset publication
+    const vanPayload = {
+      vanId: van.id,
+      vanNo: van.vanNo,
+      status: result.van.status,
+      currentLoadKg: 0,
+      maxLoadKg: van.maxLoadKg,
+      areaId: van.areaId,
+      stsId: van.stsId,
+      tripCount: result.van.tripCount,
+      updatedAt: result.van.updatedAt.toISOString(),
+    };
+    RealtimePublisher.publishToVan(van.id, ServerEventNames.VAN_LOAD_UPDATED, 'ManualVan', van.id, vanPayload, managerId);
+    RealtimePublisher.publishToSTS(sts.id, ServerEventNames.VAN_LOAD_UPDATED, 'ManualVan', van.id, vanPayload, managerId);
+
+    // Verification completed event
+    RealtimePublisher.publishToSTS(sts.id, ServerEventNames.STS_VERIFICATION_COMPLETED, 'STSWasteEntry', result.entry.id, {
+      entry: result.entry,
+      vanId: van.id,
+      verifiedKg: input.actualReceivedAmount,
+      discrepancyKg: result.discrepancyKg,
+      updatedAt: new Date().toISOString(),
+    }, managerId);
+
+    return result;
   }
 
   public async createTruckRequest(
@@ -152,8 +215,8 @@ export class STSService {
       throw AppError.conflict('An active truck request already exists for this STS');
     }
 
-    return prisma.$transaction(async (tx) => {
-      const request = await tx.truckRequest.create({
+    const request = await prisma.$transaction(async (tx) => {
+      const created = await tx.truckRequest.create({
         data: {
           stsId,
           requestedKg: input.requestedAmount,
@@ -167,13 +230,49 @@ export class STSService {
           userId: managerId,
           action: 'CREATE_TRUCK_REQUEST',
           entity: 'TruckRequest',
-          entityId: request.id,
+          entityId: created.id,
           details: input,
         },
       });
 
-      return request;
+      return created;
     });
+
+    const landfill = await prisma.landfill.findFirst();
+
+    const requestPayload = {
+      requestId: request.id,
+      stsId: request.stsId,
+      stsName: sts.name,
+      requestedKg: request.requestedKg,
+      urgency: request.urgency,
+      status: request.status,
+      createdAt: request.createdAt.toISOString(),
+      updatedAt: request.createdAt.toISOString(),
+    };
+
+    RealtimePublisher.publishToSTS(stsId, ServerEventNames.TRUCK_REQUEST_CREATED, 'TruckRequest', request.id, requestPayload, managerId);
+    if (landfill) {
+      RealtimePublisher.publishToLandfill(landfill.id, ServerEventNames.TRUCK_REQUEST_CREATED, 'TruckRequest', request.id, requestPayload, managerId);
+    }
+    RealtimePublisher.publishToRole('LANDFILL_MANAGER', ServerEventNames.TRUCK_REQUEST_CREATED, 'TruckRequest', request.id, requestPayload, managerId);
+    RealtimePublisher.publishToRole('MAYOR', ServerEventNames.TRUCK_REQUEST_CREATED, 'TruckRequest', request.id, requestPayload, managerId);
+
+    // Notify Landfill Managers
+    const managers = await prisma.user.findMany({ where: { role: 'LANDFILL_MANAGER' } });
+    for (const mgr of managers) {
+      await NotificationService.createNotification({
+        userId: mgr.id,
+        type: 'TRUCK_REQUESTED',
+        title: 'New Motorized Truck Request',
+        message: `${sts.name} requested a truck transfer for ${input.requestedAmount}kg of waste. Priority: ${input.priority || 'HIGH'}.`,
+        data: { requestId: request.id, stsId, requestedKg: input.requestedAmount },
+        relatedEntityType: 'TruckRequest',
+        relatedEntityId: request.id,
+      });
+    }
+
+    return request;
   }
 }
 

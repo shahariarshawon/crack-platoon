@@ -5,12 +5,20 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 
 import { queryKeys } from '@/lib/query/query-keys';
+import { useRealtimeStatus } from '@/hooks/use-realtime-status';
+import { getFallbackRefetchInterval, pollingIntervals } from '@/lib/socket/polling-config';
 import { landfillService } from '../services/landfill.service';
 
 export function useLandfillReceivingHistory() {
+  const { connectionState } = useRealtimeStatus();
+
   return useQuery({
     queryKey: queryKeys.landfills.receiving,
     queryFn: landfillService.getReceivingHistory,
+    refetchInterval: getFallbackRefetchInterval({
+      socketStatus: connectionState,
+      interval: pollingIntervals.truckOperation,
+    }),
   });
 }
 

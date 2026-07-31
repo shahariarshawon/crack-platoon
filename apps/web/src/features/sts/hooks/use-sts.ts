@@ -5,19 +5,33 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 
 import { queryKeys } from '@/lib/query/query-keys';
+import { useRealtimeStatus } from '@/hooks/use-realtime-status';
+import { getFallbackRefetchInterval, pollingIntervals } from '@/lib/socket/polling-config';
 import { stsService } from '../services/sts.service';
 
 export function useSTSOverview() {
+  const { connectionState } = useRealtimeStatus();
+
   return useQuery({
     queryKey: queryKeys.sts.overview,
     queryFn: stsService.getOverview,
+    refetchInterval: getFallbackRefetchInterval({
+      socketStatus: connectionState,
+      interval: pollingIntervals.stsCapacity,
+    }),
   });
 }
 
 export function useSTSIncomingVans() {
+  const { connectionState } = useRealtimeStatus();
+
   return useQuery({
     queryKey: queryKeys.sts.incomingVans,
     queryFn: stsService.getIncomingVans,
+    refetchInterval: getFallbackRefetchInterval({
+      socketStatus: connectionState,
+      interval: pollingIntervals.vanOperation,
+    }),
   });
 }
 

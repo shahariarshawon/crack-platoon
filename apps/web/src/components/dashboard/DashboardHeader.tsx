@@ -7,6 +7,7 @@ import type { CurrentUser } from '@/types/auth';
 import { MobileNavigation } from './MobileNavigation';
 import { NotificationMenu } from './NotificationMenu';
 import { UserProfileMenu } from './UserProfileMenu';
+import { ConnectionStatusBadge } from '@/components/realtime/ConnectionStatusBadge';
 
 interface DashboardHeaderProps {
   user: CurrentUser;
@@ -40,6 +41,7 @@ export const DashboardHeader: React.FC<DashboardHeaderProps> = ({ user, notifica
       </div>
 
       <div className="flex items-center gap-3">
+        <ConnectionStatusBadge />
         <NotificationMenu notifications={notifications} />
         <div className="h-6 w-px bg-slate-200" />
         <UserProfileMenu user={user} />

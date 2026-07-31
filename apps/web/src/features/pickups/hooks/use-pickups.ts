@@ -5,12 +5,20 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 
 import { queryKeys } from '@/lib/query/query-keys';
+import { useRealtimeStatus } from '@/hooks/use-realtime-status';
+import { getFallbackRefetchInterval, pollingIntervals } from '@/lib/socket/polling-config';
 import { pickupService } from '../services/pickup.service';
 
 export function usePickups() {
+  const { connectionState } = useRealtimeStatus();
+
   return useQuery({
     queryKey: queryKeys.pickups.all,
     queryFn: pickupService.getPickups,
+    refetchInterval: getFallbackRefetchInterval({
+      socketStatus: connectionState,
+      interval: pollingIntervals.activePickups,
+    }),
   });
 }
 
