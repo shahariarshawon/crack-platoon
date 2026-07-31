@@ -5,7 +5,8 @@ import helmet from 'helmet';
 import { env } from './config/env.js';
 import { globalErrorHandler } from './middleware/globalError.js';
 import { notFoundHandler } from './middleware/notFound.js';
-import healthRoute from './routes/health.route.js';
+import { apiRateLimiter } from './middleware/rateLimiter.js';
+import healthRoute from './modules/health/health.route.js';
 import apiRouter from './routes/index.js';
 
 const app = express();
@@ -19,14 +20,23 @@ app.use(
   }),
 );
 app.use(express.json());
+app.use(express.urlencoded({ extended: true }));
+
+// Apply rate limiter to API routes
+app.use('/api', apiRateLimiter);
+
+// Direct root route
+app.get('/', (_req, res) => {
+  res.status(200).json({
+    success: true,
+    message: 'Welcome to Smart Waste Management API',
+    version: '1.0.0',
+    documentation: '/api/v1',
+  });
+});
 
 // Direct health-check route
 app.use('/health', healthRoute);
-
-// direct root
-app.get('/', (req, res) => {
-  res.send('Hello Smart Waste API!');
-});
 
 // API v1 routes
 app.use('/api/v1', apiRouter);

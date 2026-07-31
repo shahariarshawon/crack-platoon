@@ -233,7 +233,7 @@ async function main() {
     },
   });
 
-  console.log('✅ Database seeding completed successfully!');
+  console.log('Database seeding completed successfully!');
   console.log({
     mayor: mayor.email,
     areaHead: areaHead.email,
@@ -247,7 +247,7 @@ async function main() {
 
 main()
   .catch((e) => {
-    console.error('❌ Seeding failed:', e);
+    console.error('Seeding failed:', e);
     process.exit(1);
   })
   .finally(async () => {
