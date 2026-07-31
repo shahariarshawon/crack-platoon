@@ -1,7 +1,10 @@
 import { PickupStatus, UserRole, WasteType } from '@prisma/client';
-
 import prisma from '../../db/prisma.js';
 import { AppError } from '../../utils/customError.js';
+import { QRService } from '../qr/qr.service.js';
+import { calculateHaversineDistanceMeters } from '../../utils/geo.utils.js';
+import { NotificationService } from '../../services/notification.service.js';
+import { emitToUser, emitToRole } from '../../services/socket.service.js';
 
 export class PickupsService {
   public async getPickups(userId: string, role: UserRole) {
@@ -60,8 +63,8 @@ export class PickupsService {
       throw AppError.conflict('An active pickup request already exists for your house.');
     }
 
-    return prisma.$transaction(async (tx) => {
-      const pickup = await tx.pickupRequest.create({
+    const pickup = await prisma.$transaction(async (tx: any) => {
+      const created = await tx.pickupRequest.create({
         data: {
           houseId: house.id,
           requesterId: userId,
@@ -78,13 +81,18 @@ export class PickupsService {
           userId,
           action: 'CREATE_PICKUP_REQUEST',
           entity: 'PickupRequest',
-          entityId: pickup.id,
+          entityId: created.id,
           details: { wasteType: input.wasteType, estimatedKg: input.estimatedAmount },
         },
       });
 
-      return pickup;
+      return created;
     });
+
+    // Notify Area / Driver
+    emitToRole('VAN_DRIVER', 'pickup:updated', { pickupId: pickup.id, status: 'PENDING' });
+
+    return pickup;
   }
 
   public async cancelPickup(userId: string, pickupId: string) {
@@ -104,79 +112,153 @@ export class PickupsService {
       throw AppError.badRequest(`Cannot cancel pickup with status: ${pickup.status}`);
     }
 
-    return prisma.pickupRequest.update({
+    const updated = await prisma.pickupRequest.update({
       where: { id: pickupId },
       data: { status: PickupStatus.CANCELLED },
     });
+
+    emitToUser(pickup.requesterId, 'pickup:updated', { pickupId, status: 'CANCELLED' });
+
+    return updated;
   }
 
   public async confirmQrPickup(
     driverId: string,
     pickupId: string,
     input: {
-      houseQrCode: string;
+      qrPayload?: any;
+      houseQrCode?: string;
+      latitude: number;
+      longitude: number;
+      gpsAccuracy?: number;
       collectedAmount: number;
       actualWasteType: WasteType;
       separationStatus: string;
-    },
+      idempotencyKey?: string;
+    }
   ) {
+    // 1. Idempotency Check
+    if (input.idempotencyKey) {
+      const existingScan = await prisma.qRScanEvent.findUnique({
+        where: { idempotencyKey: input.idempotencyKey },
+      });
+      if (existingScan) {
+        throw AppError.conflict('Duplicate request detected: This pickup has already been processed with this idempotency key.');
+      }
+    }
+
+    // 2. Validate Driver & Manual Van
     const driver = await prisma.user.findUnique({
       where: { id: driverId },
       include: { assignedVan: true },
     });
 
     if (!driver || !driver.assignedVan) {
-      throw AppError.forbidden('Driver does not have an assigned manual van');
+      throw AppError.forbidden('Authenticated user is not assigned to an active manual collection van.');
     }
 
     const van = driver.assignedVan;
 
     if (van.currentLoad + input.collectedAmount > van.maxLoadKg) {
-      throw AppError.badRequest(`Van capacity exceeded! Current load: ${van.currentLoad}kg, Max: ${van.maxLoadKg}kg`);
+      throw AppError.badRequest(`Van capacity exceeded! Current load: ${van.currentLoad}kg, New total: ${van.currentLoad + input.collectedAmount}kg, Max allowed: ${van.maxLoadKg}kg`);
     }
 
-    const qrRecord = await prisma.houseQRCode.findUnique({
-      where: { code: input.houseQrCode },
-      include: { house: true },
-    });
-
-    if (!qrRecord) {
-      throw AppError.badRequest('Invalid House QR Code');
-    }
-
+    // 3. Find Pickup Request
     const pickup = await prisma.pickupRequest.findUnique({
       where: { id: pickupId },
-      include: { house: true, requester: true },
+      include: { house: { include: { qrCode: true } }, requester: true },
     });
 
     if (!pickup) {
       throw AppError.notFound('Pickup request not found');
     }
 
-    if (pickup.houseId !== qrRecord.houseId) {
-      throw AppError.badRequest('QR code does not match the house for this pickup request');
+    if (pickup.status === PickupStatus.COMPLETED) {
+      throw AppError.badRequest('This pickup request has already been completed.');
     }
 
-    return prisma.$transaction(async (tx) => {
-      // 1. Update pickup status
+    // 4. Verify House QR Payload Signature & House Match
+    let publicCode = input.houseQrCode;
+    if (input.qrPayload) {
+      const isValidSig = QRService.verifyQRPayload(input.qrPayload);
+      if (!isValidSig) {
+        throw AppError.badRequest('INVALID_HOUSE_QR_SIGNATURE: QR payload HMAC signature verification failed.');
+      }
+      publicCode = input.qrPayload.house;
+    }
+
+    const qrRecord = await prisma.houseQRCode.findFirst({
+      where: {
+        OR: [{ code: publicCode }, { houseId: pickup.houseId }],
+      },
+    });
+
+    if (!qrRecord || !qrRecord.isActive) {
+      throw AppError.badRequest('House QR Code is inactive or invalid.');
+    }
+
+    if (qrRecord.houseId !== pickup.houseId) {
+      throw AppError.badRequest('HOUSE_PICKUP_MISMATCH: The scanned QR code does not belong to the house for this pickup request.');
+    }
+
+    // 5. GPS Validation
+    const houseLat = pickup.house.latitude;
+    const houseLng = pickup.house.longitude;
+    let distanceMeters = 0;
+    let verificationMethod: 'PHONE_GPS' | 'MANUAL_VERIFICATION' = 'PHONE_GPS';
+
+    const maxGeofenceMeters = Number(process.env.HOUSE_QR_GEOFENCE_METERS || 80);
+
+    if (houseLat != null && houseLng != null) {
+      distanceMeters = calculateHaversineDistanceMeters(input.latitude, input.longitude, houseLat, houseLng);
+      if (distanceMeters > maxGeofenceMeters) {
+        verificationMethod = 'MANUAL_VERIFICATION';
+      }
+    } else {
+      verificationMethod = 'MANUAL_VERIFICATION';
+    }
+
+    // 6. Execute Single Prisma Transaction
+    return prisma.$transaction(async (tx: any) => {
+      // Update Pickup Status
       const updatedPickup = await tx.pickupRequest.update({
         where: { id: pickupId },
         data: { status: PickupStatus.COMPLETED },
       });
 
-      // 2. Create waste scan record
+      // Save QR Scan Event
+      await tx.qRScanEvent.create({
+        data: {
+          pickupId,
+          houseQRCodeId: qrRecord.id,
+          driverId,
+          vanId: van.id,
+          latitude: input.latitude,
+          longitude: input.longitude,
+          gpsAccuracy: input.gpsAccuracy || 10,
+          distanceMeters,
+          result: 'SUCCESS',
+          verificationMethod,
+          idempotencyKey: input.idempotencyKey,
+        },
+      });
+
+      // Create Waste Scan Record
       const scan = await tx.wasteScan.create({
         data: {
           houseId: pickup.houseId,
           scannedById: driverId,
-          qrCode: input.houseQrCode,
+          pickupId: pickup.id,
+          qrCode: qrRecord.code,
+          detectedWasteType: input.actualWasteType,
           wasteType: input.actualWasteType,
           weightKg: input.collectedAmount,
+          confidence: 1.0,
           isVerified: true,
         },
       });
 
-      // 3. Create van pickup record
+      // Create Van Pickup Record
       await tx.vanPickup.create({
         data: {
           vanId: van.id,
@@ -187,56 +269,96 @@ export class PickupsService {
         },
       });
 
-      // 4. Update van current load
+      // Update Van Load
       const updatedVan = await tx.manualVan.update({
         where: { id: van.id },
         data: {
           currentLoad: van.currentLoad + input.collectedAmount,
+          status: van.currentLoad + input.collectedAmount >= van.maxLoadKg ? 'FULL' : 'COLLECTING',
         },
       });
 
-      // 5. Award points to house owner reward account if properly separated
-      const rewardPoints = input.separationStatus === 'PROPERLY_SEPARATED' ? 20 : 10;
-      let rewardAccount = await tx.rewardAccount.findUnique({
-        where: { userId: pickup.requesterId },
-      });
+      // Reward points only awarded if separation is PROPERLY_SEPARATED by driver verification
+      let rewardPoints = 0;
+      if (input.separationStatus === 'PROPERLY_SEPARATED') {
+        rewardPoints = 20;
+        let rewardAccount = await tx.rewardAccount.findUnique({
+          where: { userId: pickup.requesterId },
+        });
 
-      if (!rewardAccount) {
-        rewardAccount = await tx.rewardAccount.create({
-          data: { userId: pickup.requesterId, balancePoints: 0, totalEarned: 0 },
+        if (!rewardAccount) {
+          rewardAccount = await tx.rewardAccount.create({
+            data: { userId: pickup.requesterId, balancePoints: 0, totalEarned: 0 },
+          });
+        }
+
+        await tx.rewardAccount.update({
+          where: { id: rewardAccount.id },
+          data: {
+            balancePoints: { increment: rewardPoints },
+            totalEarned: { increment: rewardPoints },
+          },
+        });
+
+        await tx.rewardTransaction.create({
+          data: {
+            rewardAccountId: rewardAccount.id,
+            points: rewardPoints,
+            type: 'PICKUP_REWARD',
+            description: 'Earned for proper waste separation during pedal van collection',
+          },
         });
       }
 
-      await tx.rewardAccount.update({
-        where: { id: rewardAccount.id },
+      // Log Audit
+      await tx.auditLog.create({
         data: {
-          balancePoints: { increment: rewardPoints },
-          totalEarned: { increment: rewardPoints },
+          userId: driverId,
+          action: 'CONFIRM_QR_PICKUP',
+          entity: 'PickupRequest',
+          entityId: pickupId,
+          details: {
+            collectedKg: input.collectedAmount,
+            separationStatus: input.separationStatus,
+            distanceMeters,
+            verificationMethod,
+            rewardPoints,
+          },
         },
       });
 
-      await tx.rewardTransaction.create({
-        data: {
-          rewardAccountId: rewardAccount.id,
-          points: rewardPoints,
-          type: 'PICKUP_REWARD',
-          description: `Waste collected & verified (${input.separationStatus})`,
-        },
+      // Save & Emit Notifications
+      await NotificationService.createNotification({
+        userId: pickup.requesterId,
+        type: 'PICKUP_COMPLETED',
+        title: 'Waste Collected Successfully',
+        message: `Your pedal van driver collected ${input.collectedAmount}kg of waste. ${rewardPoints > 0 ? `Earned +${rewardPoints} points for proper separation!` : ''}`,
+        data: { pickupId, weightKg: input.collectedAmount, rewardPoints },
+        relatedEntityType: 'PickupRequest',
+        relatedEntityId: pickupId,
       });
 
-      // 6. Notify house owner
-      await tx.notification.create({
-        data: {
+      if (rewardPoints > 0) {
+        await NotificationService.createNotification({
           userId: pickup.requesterId,
-          title: 'Waste Picked Up Successfully',
-          message: `Your ${input.collectedAmount}kg ${input.actualWasteType} waste was collected. Earned +${rewardPoints} points!`,
-        },
-      });
+          type: 'REWARD_ADDED',
+          title: 'Reward Points Added',
+          message: `+${rewardPoints} points credited to your account for proper waste separation!`,
+          data: { points: rewardPoints },
+          relatedEntityType: 'RewardAccount',
+          relatedEntityId: pickup.requesterId,
+        });
+      }
+
+      emitToUser(pickup.requesterId, 'pickup:updated', { pickupId, status: 'COMPLETED' });
+      emitToUser(driverId, 'van:load-updated', { vanId: van.id, currentLoad: updatedVan.currentLoad });
 
       return {
         pickup: updatedPickup,
         van: updatedVan,
         rewardPoints,
+        verificationMethod,
+        distanceMeters,
       };
     });
   }

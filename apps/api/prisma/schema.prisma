@@ -3,9 +3,8 @@ generator client {
 }
 
 datasource db {
-  provider  = "postgresql"
-  url       = env("DATABASE_URL")
-  directUrl = env("DIRECT_URL")
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
 }
 
 // ==========================================
@@ -24,10 +23,12 @@ enum UserRole {
 
 enum WasteType {
   ORGANIC
+  RECYCLABLE
+  NON_RECYCLABLE
   INORGANIC
   HAZARDOUS
-  RECYCLABLE
   MIXED
+  UNKNOWN
 }
 
 enum PickupStatus {
@@ -161,6 +162,8 @@ model House {
   area       Area     @relation(fields: [areaId], references: [id], onDelete: Cascade)
   ownerId    String
   owner      User     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  latitude   Float?
+  longitude  Float?
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt
 
@@ -275,14 +278,37 @@ model Truck {
 // ==========================================
 
 model HouseQRCode {
-  id        String   @id @default(cuid())
-  code      String   @unique
-  houseId   String   @unique
-  house     House    @relation(fields: [houseId], references: [id], onDelete: Cascade)
-  qrImage   String?
-  createdAt DateTime @default(now())
+  id          String   @id @default(cuid())
+  code        String   @unique
+  houseId     String   @unique
+  house       House    @relation(fields: [houseId], references: [id], onDelete: Cascade)
+  qrImage     String?
+  version     Int      @default(1)
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  scanEvents  QRScanEvent[]
 
   @@index([code])
+}
+
+model QRScanEvent {
+  id                 String      @id @default(cuid())
+  pickupId           String      @unique
+  houseQRCodeId      String
+  houseQRCode        HouseQRCode @relation(fields: [houseQRCodeId], references: [id], onDelete: Cascade)
+  driverId           String
+  vanId              String
+  latitude           Float
+  longitude          Float
+  gpsAccuracy        Float
+  distanceMeters     Float
+  scannedAt          DateTime    @default(now())
+  result             String      @default("SUCCESS")
+  failureReason      String?
+  verificationMethod String      @default("PHONE_GPS")
+  idempotencyKey     String?     @unique
 }
 
 model PickupRequest {
@@ -306,23 +332,50 @@ model PickupRequest {
 }
 
 model WasteScan {
-  id           String    @id @default(cuid())
-  houseId      String
-  house        House     @relation(fields: [houseId], references: [id], onDelete: Cascade)
-  scannedById  String
-  scannedBy    User      @relation("ScannedBy", fields: [scannedById], references: [id], onDelete: Cascade)
-  qrCode       String
-  wasteType    WasteType
-  weightKg     Float
-  isVerified   Boolean   @default(true)
-  aiConfidence Float?
-  photoUrl     String?
-  createdAt    DateTime  @default(now())
+  id                    String    @id @default(cuid())
+  houseId               String
+  house                 House     @relation(fields: [houseId], references: [id], onDelete: Cascade)
+  scannedById           String
+  scannedBy             User      @relation("ScannedBy", fields: [scannedById], references: [id], onDelete: Cascade)
+  pickupId              String?
+  qrCode                String?
+  provider              String    @default("GEMINI")
+  model                 String    @default("gemini-2.5-flash")
+  detectedWasteType     WasteType @default(UNKNOWN)
+  wasteType             WasteType @default(MIXED)
+  weightKg              Float     @default(0)
+  confidence            Float     @default(0)
+  detectedItems         Json?
+  separationInstruction String?
+  ownerCorrectedType    WasteType?
+  correctionReason      String?
+  isVerified            Boolean   @default(true)
+  aiConfidence          Float?
+  photoUrl              String?
+  createdAt             DateTime  @default(now())
 
   vanPickup VanPickup?
 
   @@index([houseId])
   @@index([scannedById])
+}
+
+model LocationPing {
+  id         String   @id @default(cuid())
+  userId     String
+  vanId      String?
+  truckId    String?
+  tripId     String?
+  latitude   Float
+  longitude  Float
+  accuracy   Float?
+  heading    Float?
+  speed      Float?
+  capturedAt DateTime @default(now())
+
+  @@index([userId])
+  @@index([vanId])
+  @@index([truckId])
 }
 
 model VanPickup {
@@ -554,13 +607,33 @@ model ComplaintHistory {
 }
 
 model Notification {
-  id        String   @id @default(cuid())
-  userId    String
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  title     String
-  message   String
-  isRead    Boolean  @default(false)
-  createdAt DateTime @default(now())
+  id                String    @id @default(cuid())
+  userId            String
+  user              User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type              String    @default("SYSTEM")
+  title             String
+  message           String
+  data              Json?
+  relatedEntityType String?
+  relatedEntityId   String?
+  isRead            Boolean   @default(false)
+  readAt            DateTime?
+  idempotencyKey    String?   @unique
+  createdAt         DateTime  @default(now())
+
+  @@index([userId])
+}
+
+model PushDevice {
+  id         String   @id @default(cuid())
+  userId     String
+  token      String   @unique
+  platform   String   @default("web")
+  userAgent  String?
+  isActive   Boolean  @default(true)
+  lastUsedAt DateTime @default(now())
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
 
   @@index([userId])
 }

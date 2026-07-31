@@ -1,5 +1,4 @@
 import type { Request, Response } from 'express';
-
 import { sendSuccess } from '../../utils/apiResponse.js';
 import { catchAsync } from '../../utils/catchAsync.js';
 import { notificationsService } from './notifications.service.js';
@@ -40,5 +39,26 @@ export const markAllAsRead = catchAsync(async (req: Request, res: Response) => {
     res,
     statusCode: 200,
     message: 'All notifications marked as read',
+  });
+});
+
+export const registerPushDevice = catchAsync(async (req: Request, res: Response) => {
+  const { token, platform, userAgent } = req.body;
+  const result = await notificationsService.registerPushDevice(req.user!.id, token, platform, userAgent);
+  return sendSuccess({
+    res,
+    statusCode: 200,
+    message: 'Push device registered successfully',
+    data: result,
+  });
+});
+
+export const unregisterPushDevice = catchAsync(async (req: Request, res: Response) => {
+  const token = (req.params.token || req.body.token) as string;
+  await notificationsService.unregisterPushDevice(req.user!.id, token);
+  return sendSuccess({
+    res,
+    statusCode: 200,
+    message: 'Push device unregistered successfully',
   });
 });
