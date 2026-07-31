@@ -1,11 +1,15 @@
 import type { Server as HTTPServer } from 'node:http';
 import type { Server as SocketIOServer } from 'socket.io';
 import { ServerEventNames, type ServerEventName } from '@smart-waste/shared';
-import { getSocketIO as getIO, initSocketIO as initIO } from '../realtime/socket-server.js';
+import { getSocketIO as getIO, initSocketIO as initIO, closeSocketIO as closeIO } from '../realtime/socket-server.js';
 import { createEventEnvelope } from '../realtime/realtime-publisher.js';
 
 export function initSocketIO(server: HTTPServer): SocketIOServer {
   return initIO(server);
+}
+
+export async function closeSocketIO(): Promise<void> {
+  return closeIO();
 }
 
 export function getSocketIO(): SocketIOServer | null {

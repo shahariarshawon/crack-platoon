@@ -14,9 +14,11 @@ export function initSocketIO(server: HTTPServer): SocketIOServer {
     return io;
   }
 
+  const allowedOrigins = env.ALLOWED_ORIGINS.split(',').map((o) => o.trim());
+
   io = new SocketIOServer(server, {
     cors: {
-      origin: env.FRONTEND_URL,
+      origin: allowedOrigins.length === 1 ? allowedOrigins[0] : allowedOrigins,
       credentials: true,
     },
     transports: ['websocket', 'polling'],
@@ -60,4 +62,15 @@ export function initSocketIO(server: HTTPServer): SocketIOServer {
 
 export function getSocketIO(): SocketIOServer | null {
   return io;
+}
+
+export async function closeSocketIO(): Promise<void> {
+  if (io) {
+    await new Promise<void>((resolve) => {
+      io?.close(() => {
+        io = null;
+        resolve();
+      });
+    });
+  }
 }
