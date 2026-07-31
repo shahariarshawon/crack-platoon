@@ -12,12 +12,17 @@ build/
 
 # Testing
 coverage/
+playwright-report/
+test-results/
 
 # Environment variables
 .env
 .env.*
 !.env.example
 !**/.env.example
+
+# TypeScript build info
+*.tsbuildinfo
 
 # Logs
 *.log
@@ -26,10 +31,8 @@ pnpm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 
-# Vercel
+# Vercel & Turbo
 .vercel/
-
-# Turbo
 .turbo/
 
 # Prisma generated client
