@@ -1,8 +1,8 @@
 import type { Metadata } from 'next';
 
-import { APP_NAME } from '@/lib/constants';
+import { APP_NAME } from '@/lib/constant';
 
-import './globals.css';
+import './global.css';
 
 export const metadata: Metadata = {
   title: {

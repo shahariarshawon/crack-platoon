@@ -1,7 +1,7 @@
 import Link from 'next/link';
 
-import SiteHeader from '@/components/layout/SiteHeader';
-import { WASTE_FLOW } from '@/lib/constants';
+import SiteHeader from '@/components/layout/SideHeader';
+import { WASTE_FLOW } from '@/lib/constant';
 
 const features = [
   'AI waste type detection',
@@ -57,7 +57,7 @@ export default function HomePage() {
             <h2 className="text-xl font-bold">Core System</h2>
 
             <div className="mt-6 space-y-3">
-              {WASTE_FLOW.map((item, index) => (
+              {WASTE_FLOW.map((item: string, index: number) => (
                 <div key={item}>
                   <div className="rounded-lg border border-emerald-200 bg-white px-4 py-3 text-center font-semibold">
                     {item}
