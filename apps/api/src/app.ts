@@ -24,7 +24,7 @@ app.use(express.json());
 app.use('/health', healthRoute);
 
 // direct root
-app.use('/', (req, res) => {
+app.get('/', (req, res) => {
   res.send('Hello Smart Waste API!');
 });
 

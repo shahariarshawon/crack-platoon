@@ -1,0 +1,606 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+// ==========================================
+// ENUMS
+// ==========================================
+
+enum UserRole {
+  MAYOR
+  AREA_HEAD
+  STS_MANAGER
+  LANDFILL_MANAGER
+  HOUSE_OWNER
+  VAN_DRIVER
+  TRUCK_DRIVER
+}
+
+enum WasteType {
+  ORGANIC
+  INORGANIC
+  HAZARDOUS
+  RECYCLABLE
+  MIXED
+}
+
+enum PickupStatus {
+  PENDING
+  ACCEPTED
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+}
+
+enum VanStatus {
+  IDLE
+  COLLECTING
+  FULL
+  TRANSITING
+  UNLOADING
+  MAINTENANCE
+}
+
+enum TruckStatus {
+  IDLE
+  LOADING
+  TRANSITING
+  UNLOADING
+  MAINTENANCE
+}
+
+enum ComplaintStatus {
+  PENDING
+  IN_PROGRESS
+  RESOLVED
+  REJECTED
+}
+
+enum RewardStatus {
+  PENDING
+  CREDITED
+  REDEEMED
+  EXPIRED
+}
+
+enum DiscrepancyType {
+  WEIGHT_MISMATCH
+  TYPE_MISMATCH
+  UNAUTHORIZED_ENTRY
+}
+
+// ==========================================
+// 1. AUTHENTICATION & USER MODELS
+// ==========================================
+
+model User {
+  id        String   @id @default(cuid())
+  name      String
+  email     String   @unique
+  phone     String   @unique
+  password  String
+  role      UserRole @default(HOUSE_OWNER)
+  avatar    String?
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Location/Authority Management Relations
+  areaId       String?
+  area         Area?     @relation(fields: [areaId], references: [id], onDelete: SetNull)
+  stsId        String?
+  sts          STS?      @relation(fields: [stsId], references: [id], onDelete: SetNull)
+  landfillId   String?
+  landfill     Landfill? @relation(fields: [landfillId], references: [id], onDelete: SetNull)
+
+  // Asset Assignment Relations
+  assignedVan   ManualVan? @relation("VanDriver")
+  assignedTruck Truck?     @relation("TruckDriver")
+
+  // Activity Relations
+  refreshTokens           RefreshToken[]
+  houses                  House[]
+  pickupRequests          PickupRequest[]
+  scansPerformed          WasteScan[]                @relation("ScannedBy")
+  verifiedSTSEntries      STSWasteEntry[]            @relation("VerifiedBy")
+  complaints              Complaint[]
+  complaintHistoryUpdates ComplaintHistory[]         @relation("UpdatedBy")
+  rewardAccount           RewardAccount?
+  notifications           Notification[]
+  auditLogs               AuditLog[]
+  driverHours             TruckDriverHours[]
+
+  @@index([role])
+  @@index([email])
+  @@index([phone])
+}
+
+model RefreshToken {
+  id        String   @id @default(cuid())
+  token     String   @unique
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+  @@index([token])
+}
+
+// ==========================================
+// 2. LOCATION & AUTHORITY MODELS
+// ==========================================
+
+model Area {
+  id        String   @id @default(cuid())
+  name      String   @unique
+  code      String   @unique
+  city      String   @default("Dhaka")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  users      User[]
+  houses     House[]
+  stsStations STS[]
+  vans       ManualVan[]
+  complaints Complaint[]
+}
+
+model House {
+  id         String   @id @default(cuid())
+  houseNo    String
+  holdingNo  String
+  address    String
+  areaId     String
+  area       Area     @relation(fields: [areaId], references: [id], onDelete: Cascade)
+  ownerId    String
+  owner      User     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  qrCode          HouseQRCode?
+  pickupRequests  PickupRequest[]
+  wasteScans      WasteScan[]
+  vanPickups      VanPickup[]
+
+  @@index([areaId])
+  @@index([ownerId])
+}
+
+model STS {
+  id           String   @id @default(cuid())
+  name         String
+  code         String   @unique
+  areaId       String
+  area         Area     @relation(fields: [areaId], references: [id], onDelete: Cascade)
+  capacityKg   Float    @default(50000)
+  currentWaste Float    @default(0)
+  latitude     Float?
+  longitude    Float?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  managers            User[]
+  vans                ManualVan[]
+  wasteEntries        STSWasteEntry[]
+  vanVerifications    VanWasteVerification[]
+  truckRequests       TruckRequest[]
+  truckLoadingRecords TruckLoadingRecord[]
+  truckTrips          TruckTrip[]
+  vanTrips            VanTrip[]
+
+  @@index([areaId])
+  @@index([code])
+}
+
+model Landfill {
+  id           String   @id @default(cuid())
+  name         String
+  code         String   @unique
+  location     String
+  capacityKg   Float    @default(500000)
+  currentWaste Float    @default(0)
+  latitude     Float?
+  longitude    Float?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  managers           User[]
+  trucks             Truck[]
+  truckTrips         TruckTrip[]
+  wasteEntries       LandfillWasteEntry[]
+  truckVerifications TruckWasteVerification[]
+
+  @@index([code])
+}
+
+// ==========================================
+// 3. COLLECTION ASSET MODELS
+// ==========================================
+
+model ManualVan {
+  id          String    @id @default(cuid())
+  vanNo       String    @unique
+  driverId    String?   @unique
+  driver      User?     @relation("VanDriver", fields: [driverId], references: [id], onDelete: SetNull)
+  areaId      String
+  area        Area      @relation(fields: [areaId], references: [id], onDelete: Cascade)
+  stsId       String
+  sts         STS       @relation(fields: [stsId], references: [id], onDelete: Cascade)
+  maxLoadKg   Float     @default(500)
+  currentLoad Float     @default(0)
+  tripCount   Int       @default(0)
+  status      VanStatus @default(IDLE)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  vanPickups       VanPickup[]
+  vanTrips         VanTrip[]
+  stsWasteEntries  STSWasteEntry[]
+
+  @@index([vanNo])
+  @@index([areaId])
+  @@index([stsId])
+}
+
+model Truck {
+  id          String      @id @default(cuid())
+  truckNo     String      @unique
+  driverId    String?     @unique
+  driver      User?       @relation("TruckDriver", fields: [driverId], references: [id], onDelete: SetNull)
+  landfillId  String
+  landfill    Landfill    @relation(fields: [landfillId], references: [id], onDelete: Cascade)
+  capacityKg  Float       @default(10000)
+  currentLoad Float       @default(0)
+  status      TruckStatus @default(IDLE)
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  loadingRecords TruckLoadingRecord[]
+  trips          TruckTrip[]
+  landfillEntries LandfillWasteEntry[]
+
+  @@index([truckNo])
+  @@index([landfillId])
+}
+
+// ==========================================
+// 4. HOUSE COLLECTION MODELS
+// ==========================================
+
+model HouseQRCode {
+  id        String   @id @default(cuid())
+  code      String   @unique
+  houseId   String   @unique
+  house     House    @relation(fields: [houseId], references: [id], onDelete: Cascade)
+  qrImage   String?
+  createdAt DateTime @default(now())
+
+  @@index([code])
+}
+
+model PickupRequest {
+  id          String       @id @default(cuid())
+  houseId     String
+  house       House        @relation(fields: [houseId], references: [id], onDelete: Cascade)
+  requesterId String
+  requester   User         @relation(fields: [requesterId], references: [id], onDelete: Cascade)
+  wasteType   WasteType    @default(MIXED)
+  estimatedKg Float        @default(5)
+  status      PickupStatus @default(PENDING)
+  notes       String?
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  vanPickup VanPickup?
+
+  @@index([houseId])
+  @@index([requesterId])
+  @@index([status])
+}
+
+model WasteScan {
+  id           String    @id @default(cuid())
+  houseId      String
+  house        House     @relation(fields: [houseId], references: [id], onDelete: Cascade)
+  scannedById  String
+  scannedBy    User      @relation("ScannedBy", fields: [scannedById], references: [id], onDelete: Cascade)
+  qrCode       String
+  wasteType    WasteType
+  weightKg     Float
+  isVerified   Boolean   @default(true)
+  aiConfidence Float?
+  photoUrl     String?
+  createdAt    DateTime  @default(now())
+
+  vanPickup VanPickup?
+
+  @@index([houseId])
+  @@index([scannedById])
+}
+
+model VanPickup {
+  id              String         @id @default(cuid())
+  vanId           String
+  van             ManualVan      @relation(fields: [vanId], references: [id], onDelete: Cascade)
+  houseId         String
+  house           House          @relation(fields: [houseId], references: [id], onDelete: Cascade)
+  pickupRequestId String?        @unique
+  pickupRequest   PickupRequest? @relation(fields: [pickupRequestId], references: [id], onDelete: SetNull)
+  wasteScanId     String?        @unique
+  wasteScan       WasteScan?     @relation(fields: [wasteScanId], references: [id], onDelete: SetNull)
+  weightKg        Float
+  collectedAt     DateTime       @default(now())
+
+  @@index([vanId])
+  @@index([houseId])
+}
+
+model VanTrip {
+  id          String    @id @default(cuid())
+  vanId       String
+  van         ManualVan @relation(fields: [vanId], references: [id], onDelete: Cascade)
+  stsId       String
+  sts         STS       @relation(fields: [stsId], references: [id], onDelete: Cascade)
+  startTime   DateTime  @default(now())
+  endTime     DateTime?
+  collectedKg Float     @default(0)
+  status      VanStatus @default(COLLECTING)
+  createdAt   DateTime  @default(now())
+
+  verifications VanWasteVerification[]
+
+  @@index([vanId])
+  @@index([stsId])
+}
+
+// ==========================================
+// 5. STS OPERATION MODELS
+// ==========================================
+
+model STSWasteEntry {
+  id           String    @id @default(cuid())
+  stsId        String
+  sts          STS       @relation(fields: [stsId], references: [id], onDelete: Cascade)
+  vanId        String
+  van          ManualVan @relation(fields: [vanId], references: [id], onDelete: Cascade)
+  weightKg     Float
+  wasteType    WasteType @default(MIXED)
+  verifiedById String
+  verifiedBy   User      @relation("VerifiedBy", fields: [verifiedById], references: [id], onDelete: Cascade)
+  enteredAt    DateTime  @default(now())
+
+  @@index([stsId])
+  @@index([vanId])
+}
+
+model VanWasteVerification {
+  id            String   @id @default(cuid())
+  vanTripId     String
+  vanTrip       VanTrip  @relation(fields: [vanTripId], references: [id], onDelete: Cascade)
+  stsId         String
+  sts           STS      @relation(fields: [stsId], references: [id], onDelete: Cascade)
+  reportedKg    Float
+  verifiedKg    Float
+  discrepancyKg Float
+  isApproved    Boolean  @default(true)
+  createdAt     DateTime @default(now())
+
+  @@index([vanTripId])
+  @@index([stsId])
+}
+
+model TruckRequest {
+  id          String       @id @default(cuid())
+  stsId       String
+  sts         STS          @relation(fields: [stsId], references: [id], onDelete: Cascade)
+  requestedKg Float
+  urgency     String       @default("NORMAL")
+  status      PickupStatus @default(PENDING)
+  createdAt   DateTime     @default(now())
+
+  @@index([stsId])
+}
+
+model TruckLoadingRecord {
+  id       String   @id @default(cuid())
+  truckId  String
+  truck    Truck    @relation(fields: [truckId], references: [id], onDelete: Cascade)
+  stsId    String
+  sts      STS      @relation(fields: [stsId], references: [id], onDelete: Cascade)
+  weightKg Float
+  loadedAt DateTime @default(now())
+
+  @@index([truckId])
+  @@index([stsId])
+}
+
+// ==========================================
+// 6. TRUCK & LANDFILL MODELS
+// ==========================================
+
+model TruckTrip {
+  id            String      @id @default(cuid())
+  truckId       String
+  truck         Truck       @relation(fields: [truckId], references: [id], onDelete: Cascade)
+  stsId         String
+  sts           STS         @relation(fields: [stsId], references: [id], onDelete: Cascade)
+  landfillId    String
+  landfill      Landfill    @relation(fields: [landfillId], references: [id], onDelete: Cascade)
+  departureTime DateTime    @default(now())
+  arrivalTime   DateTime?
+  loadedKg      Float
+  unloadedKg    Float?
+  status        TruckStatus @default(TRANSITING)
+  createdAt     DateTime    @default(now())
+
+  verifications TruckWasteVerification[]
+
+  @@index([truckId])
+  @@index([stsId])
+  @@index([landfillId])
+}
+
+model TruckDriverHours {
+  id         String    @id @default(cuid())
+  driverId   String
+  driver     User      @relation(fields: [driverId], references: [id], onDelete: Cascade)
+  startTime  DateTime
+  endTime    DateTime?
+  totalHours Float?
+  date       DateTime  @default(now())
+
+  @@index([driverId])
+}
+
+model LandfillWasteEntry {
+  id          String    @id @default(cuid())
+  landfillId  String
+  landfill    Landfill  @relation(fields: [landfillId], references: [id], onDelete: Cascade)
+  truckId     String
+  truck       Truck     @relation(fields: [truckId], references: [id], onDelete: Cascade)
+  grossWeight Float
+  netWeight   Float
+  wasteType   WasteType @default(MIXED)
+  enteredAt   DateTime  @default(now())
+
+  @@index([landfillId])
+  @@index([truckId])
+}
+
+model TruckWasteVerification {
+  id             String    @id @default(cuid())
+  truckTripId    String
+  truckTrip      TruckTrip @relation(fields: [truckTripId], references: [id], onDelete: Cascade)
+  landfillId     String
+  landfill       Landfill  @relation(fields: [landfillId], references: [id], onDelete: Cascade)
+  stsWeight      Float
+  landfillWeight Float
+  discrepancyKg  Float
+  isApproved     Boolean   @default(true)
+  createdAt      DateTime  @default(now())
+
+  @@index([truckTripId])
+  @@index([landfillId])
+}
+
+// ==========================================
+// 7. CITIZEN ENGAGEMENT MODELS
+// ==========================================
+
+model RewardAccount {
+  id            String              @id @default(cuid())
+  userId        String              @unique
+  user          User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  balancePoints Int                 @default(0)
+  totalEarned   Int                 @default(0)
+  createdAt     DateTime            @default(now())
+  updatedAt     DateTime            @updatedAt
+
+  transactions RewardTransaction[]
+
+  @@index([userId])
+}
+
+model RewardTransaction {
+  id              String        @id @default(cuid())
+  rewardAccountId String
+  rewardAccount   RewardAccount @relation(fields: [rewardAccountId], references: [id], onDelete: Cascade)
+  points          Int
+  type            String // PICKUP_REWARD, SEPARATION_BONUS, REDEMPTION
+  description     String
+  status          RewardStatus  @default(CREDITED)
+  createdAt       DateTime      @default(now())
+
+  @@index([rewardAccountId])
+}
+
+model Complaint {
+  id          String          @id @default(cuid())
+  userId      String
+  user        User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title       String
+  description String
+  category    String // MISSING_PICKUP, ILLEGAL_DUMPING, VAN_DELAY, OTHER
+  areaId      String?
+  area        Area?           @relation(fields: [areaId], references: [id], onDelete: SetNull)
+  status      ComplaintStatus @default(PENDING)
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+
+  history ComplaintHistory[]
+
+  @@index([userId])
+  @@index([status])
+}
+
+model ComplaintHistory {
+  id          String          @id @default(cuid())
+  complaintId String
+  complaint   Complaint       @relation(fields: [complaintId], references: [id], onDelete: Cascade)
+  status      ComplaintStatus
+  comment     String
+  updatedById String
+  updatedBy   User            @relation("UpdatedBy", fields: [updatedById], references: [id], onDelete: Cascade)
+  createdAt   DateTime        @default(now())
+
+  @@index([complaintId])
+}
+
+model Notification {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title     String
+  message   String
+  isRead    Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+}
+
+// ==========================================
+// 8. ACCOUNTABILITY & AUDIT MODELS
+// ==========================================
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  userId    String?
+  user      User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  action    String
+  entity    String
+  entityId  String?
+  details   Json?
+  ipAddress String?
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+  @@index([action])
+}
+
+model WasteDiscrepancy {
+  id            String          @id @default(cuid())
+  location      String
+  reportedKg    Float
+  verifiedKg    Float
+  discrepancyKg Float
+  type          DiscrepancyType
+  status        String          @default("FLAGGED")
+  notes         String?
+  createdAt     DateTime        @default(now())
+
+  @@index([type])
+}
+
+// Kept for backward compatibility check
+model HealthCheck {
+  id        String   @id @default(cuid())
+  status    String   @default("ok")
+  createdAt DateTime @default(now())
+}
