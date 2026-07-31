@@ -4,7 +4,8 @@ export type UserRole =
   | 'STS_MANAGER'
   | 'LANDFILL_MANAGER'
   | 'AREA_HEAD'
-  | 'MAYOR';
+  | 'MAYOR'
+  | 'TRUCK_DRIVER';
 
 export interface CurrentUser {
   id: string;

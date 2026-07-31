@@ -21,13 +21,13 @@ export default async function STSIncomingVansPage() {
           columns={[
             { header: 'Van ID', accessorKey: 'vanId' },
             { header: 'Driver Name', accessorKey: 'driverName' },
-            { header: 'Reported Load', cell: (row) => `${row.reportedLoadKg} kg` },
+            { header: 'Reported Load', cell: (row: any) => `${row.reportedLoadKg} kg` },
             { header: 'Completed Pickups', accessorKey: 'completedPickups' },
-            { header: 'ETA', cell: (row) => `~${row.etaMinutes} mins` },
-            { header: 'Status', cell: (row) => <StatusBadge status={row.status} /> },
+            { header: 'ETA', cell: (row: any) => `~${row.etaMinutes} mins` },
+            { header: 'Status', cell: (row: any) => <StatusBadge status={row.status} /> },
           ]}
           data={data.incomingVans}
-          keyExtractor={(row) => row.vanId}
+          keyExtractor={(row: any) => row.vanId}
         />
       </SectionCard>
     </div>

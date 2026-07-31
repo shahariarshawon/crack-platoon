@@ -76,7 +76,7 @@ export default async function HouseOwnerOverviewPage() {
           className="lg:col-span-2"
         >
           <div className="space-y-4 py-2">
-            {data.timeline.map((item, idx) => (
+            {data.timeline.map((item: any, idx: number) => (
               <div key={idx} className="flex items-center gap-4">
                 <div
                   className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-bold ${

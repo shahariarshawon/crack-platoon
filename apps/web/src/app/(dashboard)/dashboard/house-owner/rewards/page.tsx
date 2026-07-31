@@ -49,7 +49,7 @@ export default async function HouseOwnerRewardsPage() {
 
       <SectionCard title="Reward History & Claims" description="Points earned from proper waste separation">
         <div className="space-y-3">
-          {data.recentHistory.map((item) => (
+          {data.recentHistory.map((item: any) => (
             <div
               key={item.id}
               className="flex items-center justify-between rounded-xl border border-slate-200 p-4 bg-white"

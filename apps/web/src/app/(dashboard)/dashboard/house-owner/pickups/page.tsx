@@ -22,11 +22,11 @@ export default async function HouseOwnerPickupsPage() {
             { header: 'Request ID', accessorKey: 'id' },
             { header: 'Date', accessorKey: 'date' },
             { header: 'Waste Type', accessorKey: 'wasteType' },
-            { header: 'Est. Weight', cell: (row) => `${row.kgCollected} kg` },
-            { header: 'Status', cell: (row) => <StatusBadge status={row.status} /> },
+            { header: 'Est. Weight', cell: (row: any) => `${row.kgCollected} kg` },
+            { header: 'Status', cell: (row: any) => <StatusBadge status={row.status} /> },
           ]}
           data={data.recentHistory}
-          keyExtractor={(row) => row.id}
+          keyExtractor={(row: any) => row.id}
         />
       </SectionCard>
     </div>

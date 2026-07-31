@@ -74,7 +74,7 @@ export default async function MayorOverviewPage() {
 
         <SectionCard title="System Account Distribution" description="Active users across roles">
           <div className="space-y-2">
-            {data.userAccountsSummary.map((acc, idx) => (
+            {data.userAccountsSummary.map((acc: any, idx: number) => (
               <div key={idx} className="flex justify-between items-center p-2 rounded-lg bg-slate-50 text-xs">
                 <span className="font-bold text-slate-700">{acc.role}</span>
                 <span className="font-extrabold text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded">

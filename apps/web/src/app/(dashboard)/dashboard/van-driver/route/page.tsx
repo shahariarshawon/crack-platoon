@@ -17,7 +17,7 @@ export default async function VanDriverRoutePage() {
 
       <SectionCard title="Sequential Route Stops" description="Shortest pedal path to save driver effort">
         <div className="space-y-3">
-          {data.currentRoute.map((stop) => (
+          {data.currentRoute.map((stop: any) => (
             <div
               key={stop.stopOrder}
               className="flex items-center justify-between rounded-xl border border-slate-200 p-4 bg-white"

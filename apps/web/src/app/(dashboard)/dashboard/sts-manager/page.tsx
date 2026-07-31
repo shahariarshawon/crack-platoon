@@ -90,7 +90,7 @@ export default async function STSManagerOverviewPage() {
           className="lg:col-span-2"
         >
           <div className="space-y-3">
-            {data.incomingVans.map((van) => (
+            {data.incomingVans.map((van: any) => (
               <div
                 key={van.vanId}
                 className="flex items-center justify-between rounded-xl border border-slate-200 p-4 bg-white"

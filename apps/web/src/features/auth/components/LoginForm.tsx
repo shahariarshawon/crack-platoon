@@ -1,7 +1,11 @@
 'use client';
 
-import { FormEvent, useState } from 'react';
-import { useAuth } from '@/context/AuthContext';
+import { zodResolver } from '@hookform/resolvers/zod';
+import { loginSchema, type LoginInput } from '@smart-waste/shared';
+import { useState } from 'react';
+import { useForm } from 'react-hook-form';
+
+import { useAuth } from './AuthProvider';
 
 const DEMO_ACCOUNTS = [
   { label: 'Mayor (Admin)', identifier: 'mayor@smartwaste.gov.bd', role: 'MAYOR' },
@@ -15,18 +19,28 @@ const DEMO_ACCOUNTS = [
 
 export default function LoginForm() {
   const { login } = useAuth();
-  const [identifier, setIdentifier] = useState('');
-  const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  const {
+    register,
+    handleSubmit,
+    setValue,
+    formState: { errors },
+  } = useForm<LoginInput>({
+    resolver: zodResolver(loginSchema),
+    defaultValues: {
+      identifier: '',
+      password: '',
+    },
+  });
+
+  async function onSubmit(data: LoginInput) {
     setError('');
     setSubmitting(true);
 
     try {
-      await login(identifier, password);
+      await login(data);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Login failed');
     } finally {
@@ -35,14 +49,14 @@ export default function LoginForm() {
   }
 
   function handleDemoSelect(email: string) {
-    setIdentifier(email);
-    setPassword('password123');
+    setValue('identifier', email, { shouldValidate: true });
+    setValue('password', 'password123', { shouldValidate: true });
   }
 
   return (
     <div className="space-y-6">
       <form
-        onSubmit={handleSubmit}
+        onSubmit={handleSubmit(onSubmit)}
         className="space-y-5 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm"
       >
         <div>
@@ -54,14 +68,14 @@ export default function LoginForm() {
           </label>
           <input
             id="identifier"
-            name="identifier"
             type="text"
-            value={identifier}
-            onChange={(e) => setIdentifier(e.target.value)}
+            {...register('identifier')}
             placeholder="01XXXXXXXXX or email@domain.com"
-            required
             className="w-full rounded-lg border border-slate-300 px-4 py-3 outline-none transition focus:border-emerald-600 focus:ring-2 focus:ring-emerald-100"
           />
+          {errors.identifier && (
+            <p className="mt-1 text-xs text-rose-600">{errors.identifier.message}</p>
+          )}
         </div>
 
         <div>
@@ -73,14 +87,14 @@ export default function LoginForm() {
           </label>
           <input
             id="password"
-            name="password"
             type="password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
+            {...register('password')}
             placeholder="Enter your password"
-            required
             className="w-full rounded-lg border border-slate-300 px-4 py-3 outline-none transition focus:border-emerald-600 focus:ring-2 focus:ring-emerald-100"
           />
+          {errors.password && (
+            <p className="mt-1 text-xs text-rose-600">{errors.password.message}</p>
+          )}
         </div>
 
         {error && (

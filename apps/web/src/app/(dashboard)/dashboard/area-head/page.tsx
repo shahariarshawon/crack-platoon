@@ -66,7 +66,7 @@ export default async function AreaHeadOverviewPage() {
       {/* Van Performance Table (No Van Fuel Info!) */}
       <SectionCard title="Manual Van Performance Summary" description="Ward pedal van operational efficiency">
         <div className="space-y-3">
-          {data.vanPerformance.map((van) => (
+          {data.vanPerformance.map((van: any) => (
             <div
               key={van.vanId}
               className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between rounded-xl border border-slate-200 p-4 bg-white"

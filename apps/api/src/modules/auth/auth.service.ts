@@ -193,7 +193,10 @@ export class AuthService {
   /**
    * Refresh Token Endpoint
    */
-  public async refreshAccessToken(token: string): Promise<string> {
+  public async refreshAccessToken(token: string): Promise<{ accessToken: string; refreshToken?: string }> {
+    if (!token) {
+      throw AppError.unauthorized('Refresh token is required');
+    }
     const storedToken = await prisma.refreshToken.findUnique({
       where: { token },
       include: { user: true },
@@ -203,7 +206,8 @@ export class AuthService {
       throw AppError.unauthorized('Invalid or expired refresh token');
     }
 
-    return this.generateAccessToken(storedToken.user);
+    const accessToken = this.generateAccessToken(storedToken.user);
+    return { accessToken };
   }
 
   /**

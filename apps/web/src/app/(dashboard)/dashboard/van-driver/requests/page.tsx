@@ -23,12 +23,12 @@ export default async function VanDriverRequestsPage() {
             { header: 'House ID', accessorKey: 'houseId' },
             { header: 'Address', accessorKey: 'address' },
             { header: 'Waste Type', accessorKey: 'wasteType' },
-            { header: 'Waiting Time', cell: (row) => `${row.waitingMinutes} mins` },
-            { header: 'Distance', cell: (row) => `${row.distanceKm} km` },
-            { header: 'Priority', cell: (row) => <StatusBadge status={row.priority} /> },
+            { header: 'Waiting Time', cell: (row: any) => `${row.waitingMinutes} mins` },
+            { header: 'Distance', cell: (row: any) => `${row.distanceKm} km` },
+            { header: 'Priority', cell: (row: any) => <StatusBadge status={row.priority} /> },
           ]}
           data={data.pendingRequests}
-          keyExtractor={(row) => row.id}
+          keyExtractor={(row: any) => row.id}
         />
       </SectionCard>
     </div>

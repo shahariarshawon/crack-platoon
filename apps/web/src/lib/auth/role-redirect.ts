@@ -14,15 +14,13 @@ export function getRoleDashboardPath(role: UserRole): string {
       return '/dashboard/area-head';
     case 'MAYOR':
       return '/dashboard/mayor';
+    case 'TRUCK_DRIVER':
+      return '/dashboard/landfill-manager';
     default:
       return '/dashboard/house-owner';
   }
 }
 
-/**
- * Access control check for dashboard routes.
- * TODO: Express backend must also enforce permissions on API request handlers.
- */
 export function canAccessRoute(role: UserRole, pathname: string): boolean {
   if (pathname === '/dashboard') return true;
 
@@ -33,8 +31,9 @@ export function canAccessRoute(role: UserRole, pathname: string): boolean {
     LANDFILL_MANAGER: '/dashboard/landfill-manager',
     AREA_HEAD: '/dashboard/area-head',
     MAYOR: '/dashboard/mayor',
+    TRUCK_DRIVER: '/dashboard/landfill-manager',
   };
 
   const allowedPrefix = rolePrefixMap[role];
-  return pathname.startsWith(allowedPrefix);
+  return allowedPrefix ? pathname.startsWith(allowedPrefix) : false;
 }

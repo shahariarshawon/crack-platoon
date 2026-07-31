@@ -4,8 +4,18 @@ import { sendSuccess } from '../../utils/apiResponse.js';
 import { catchAsync } from '../../utils/catchAsync.js';
 import { authService } from './auth.service.js';
 
+const COOKIE_OPTIONS = {
+  httpOnly: true,
+  secure: process.env.NODE_ENV === 'production',
+  sameSite: (process.env.NODE_ENV === 'production' ? 'none' : 'lax') as 'none' | 'lax',
+  maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
+};
+
 export const register = catchAsync(async (req: Request, res: Response) => {
   const result = await authService.register(req.body);
+  if (result.refreshToken) {
+    res.cookie('refreshToken', result.refreshToken, COOKIE_OPTIONS);
+  }
   return sendSuccess({
     res,
     statusCode: 201,
@@ -26,6 +36,9 @@ export const createStaff = catchAsync(async (req: Request, res: Response) => {
 
 export const login = catchAsync(async (req: Request, res: Response) => {
   const result = await authService.login(req.body);
+  if (result.refreshToken) {
+    res.cookie('refreshToken', result.refreshToken, COOKIE_OPTIONS);
+  }
   return sendSuccess({
     res,
     statusCode: 200,
@@ -35,21 +48,25 @@ export const login = catchAsync(async (req: Request, res: Response) => {
 });
 
 export const refreshToken = catchAsync(async (req: Request, res: Response) => {
-  const { refreshToken: token } = req.body;
-  const accessToken = await authService.refreshAccessToken(token);
+  const token = req.cookies?.refreshToken || req.body.refreshToken;
+  const { accessToken, refreshToken: newRefreshToken } = await authService.refreshAccessToken(token);
+  if (newRefreshToken) {
+    res.cookie('refreshToken', newRefreshToken, COOKIE_OPTIONS);
+  }
   return sendSuccess({
     res,
     statusCode: 200,
     message: 'Access token refreshed successfully',
-    data: { accessToken },
+    data: { accessToken, refreshToken: newRefreshToken },
   });
 });
 
 export const logout = catchAsync(async (req: Request, res: Response) => {
-  const { refreshToken: token } = req.body;
+  const token = req.cookies?.refreshToken || req.body.refreshToken;
   if (token) {
     await authService.logout(token);
   }
+  res.clearCookie('refreshToken', COOKIE_OPTIONS);
   return sendSuccess({
     res,
     statusCode: 200,

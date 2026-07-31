@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 
-import { AuthProvider } from '@/context/AuthContext';
+import { AppProviders } from '@/providers/AppProviders';
 import { APP_NAME } from '@/lib/constant';
 
 import './global.css';
@@ -22,7 +22,7 @@ export default function RootLayout({ children }: RootLayoutProps) {
   return (
     <html lang="en">
       <body className="min-h-screen bg-slate-50 text-slate-950 antialiased">
-        <AuthProvider>{children}</AuthProvider>
+        <AppProviders>{children}</AppProviders>
       </body>
     </html>
   );

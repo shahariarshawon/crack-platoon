@@ -23,11 +23,11 @@ export default async function HouseOwnerHistoryPage() {
             { header: 'Date', accessorKey: 'date' },
             { header: 'Category', accessorKey: 'wasteType' },
             { header: 'Weight (kg)', accessorKey: 'kgCollected' },
-            { header: 'Points', cell: (row) => `+${row.pointsEarned} Pts` },
-            { header: 'Status', cell: (row) => <StatusBadge status={row.status} /> },
+            { header: 'Points', cell: (row: any) => `+${row.pointsEarned} Pts` },
+            { header: 'Status', cell: (row: any) => <StatusBadge status={row.status} /> },
           ]}
           data={data.recentHistory}
-          keyExtractor={(row) => row.id}
+          keyExtractor={(row: any) => row.id}
         />
       </SectionCard>
     </div>

@@ -3,7 +3,8 @@
 import React, { useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 
-import { useAuth, UserRole } from '@/context/AuthContext';
+import { useAuth } from '@/features/auth/components/AuthProvider';
+import type { UserRole } from '@/types/auth';
 
 interface ProtectedRouteProps {
   children: React.ReactNode;

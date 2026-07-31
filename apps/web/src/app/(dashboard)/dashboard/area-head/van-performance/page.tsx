@@ -22,15 +22,15 @@ export default async function AreaHeadVanPerformancePage() {
             { header: 'Van ID', accessorKey: 'vanId' },
             { header: 'Driver', accessorKey: 'driverName' },
             { header: 'Completed Pickups', accessorKey: 'completedPickups' },
-            { header: 'Daily Trips', cell: (row) => `${row.dailyTrips} / 2` },
-            { header: 'Current Load', cell: (row) => `${row.currentLoadKg} kg` },
-            { header: 'Utilization', cell: (row) => `${row.loadUtilizationPercent}%` },
-            { header: 'Total Distance', cell: (row) => `${row.totalDistanceKm} km` },
-            { header: 'Avg Time/Stop', cell: (row) => `${row.avgCollectionMinutes} mins` },
-            { header: 'Status', cell: (row) => <StatusBadge status={row.status} /> },
+            { header: 'Daily Trips', cell: (row: any) => `${row.dailyTrips} / 2` },
+            { header: 'Current Load', cell: (row: any) => `${row.currentLoadKg} kg` },
+            { header: 'Utilization', cell: (row: any) => `${row.loadUtilizationPercent}%` },
+            { header: 'Total Distance', cell: (row: any) => `${row.totalDistanceKm} km` },
+            { header: 'Avg Time/Stop', cell: (row: any) => `${row.avgCollectionMinutes} mins` },
+            { header: 'Status', cell: (row: any) => <StatusBadge status={row.status} /> },
           ]}
           data={data.vanPerformance}
-          keyExtractor={(row) => row.vanId}
+          keyExtractor={(row: any) => row.vanId}
         />
       </SectionCard>
     </div>

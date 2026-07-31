@@ -45,7 +45,7 @@ export default async function MayorLiveMapPage() {
         <div className="mt-6 space-y-2">
           <h4 className="text-sm font-bold text-slate-900 mb-2">Live Fleet & Facility Markers</h4>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {data.mapMarkers.map((marker) => (
+            {data.mapMarkers.map((marker: any) => (
               <div key={marker.id} className="flex items-center justify-between rounded-xl border border-slate-200 p-3 bg-white">
                 <div className="flex items-center gap-2">
                   <MapPin className="h-4 w-4 text-emerald-600" />

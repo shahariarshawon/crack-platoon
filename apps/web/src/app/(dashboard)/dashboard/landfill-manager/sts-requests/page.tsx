@@ -21,13 +21,13 @@ export default async function LandfillSTSRequestsPage() {
           columns={[
             { header: 'Request ID', accessorKey: 'id' },
             { header: 'STS Name', accessorKey: 'stsName' },
-            { header: 'Fullness', cell: (row) => `${row.fullnessPercentage}%` },
-            { header: 'Requested Amount', cell: (row) => `${row.requestedAmountTons} Tons` },
-            { header: 'Waiting Time', cell: (row) => `${row.waitingTimeHours} hrs` },
-            { header: 'Priority', cell: (row) => <StatusBadge status={row.priority} /> },
+            { header: 'Fullness', cell: (row: any) => `${row.fullnessPercentage}%` },
+            { header: 'Requested Amount', cell: (row: any) => `${row.requestedAmountTons} Tons` },
+            { header: 'Waiting Time', cell: (row: any) => `${row.waitingTimeHours} hrs` },
+            { header: 'Priority', cell: (row: any) => <StatusBadge status={row.priority} /> },
           ]}
           data={data.stsRequests}
-          keyExtractor={(row) => row.id}
+          keyExtractor={(row: any) => row.id}
         />
       </SectionCard>
     </div>

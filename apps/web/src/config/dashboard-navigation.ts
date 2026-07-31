@@ -76,4 +76,8 @@ export const DASHBOARD_NAVIGATION: Record<UserRole, NavItem[]> = {
     { label: 'Reward Administration', href: '/dashboard/mayor/rewards', icon: UserCheck, description: 'Points & anti-fraud policy' },
     { label: 'Complaint Administration', href: '/dashboard/mayor/complaints', icon: AlertCircle, description: 'City complaint resolution' },
   ],
+  TRUCK_DRIVER: [
+    { label: 'Overview', href: '/dashboard/landfill-manager', icon: LayoutDashboard, description: 'Heavy truck driver portal' },
+    { label: 'Dispatch Trips', href: '/dashboard/landfill-manager/receiving', icon: Truck, description: 'Motorized haulage trips' },
+  ],
 };

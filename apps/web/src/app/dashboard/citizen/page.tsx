@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import ProtectedRoute from '@/components/auth/ProtectedRoute';
 import { useAuth } from '@/context/AuthContext';
+import { tokenStore } from '@/lib/api/auth-token-store';
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api/v1';
 
@@ -34,7 +35,7 @@ interface AIResult {
 }
 
 export default function CitizenDashboardPage() {
-  const { user, token, logout } = useAuth();
+  const { user, logout } = useAuth();
   const [houses, setHouses] = useState<House[]>([]);
   const [requests, setRequests] = useState<PickupRequest[]>([]);
   const [selectedHouseId, setSelectedHouseId] = useState('');
@@ -50,16 +51,14 @@ export default function CitizenDashboardPage() {
   const [aiResult, setAiResult] = useState<AIResult | null>(null);
 
   useEffect(() => {
-    if (token) {
-      fetchHouses();
-      fetchRequests();
-    }
-  }, [token]);
+    fetchHouses();
+    fetchRequests();
+  }, []);
 
   async function fetchHouses() {
     try {
       const res = await fetch(`${API_BASE_URL}/house-owner/my-houses`, {
-        headers: { Authorization: `Bearer ${token}` },
+        headers: { Authorization: `Bearer ${tokenStore.getToken()}` },
       });
       const data = await res.json();
       if (data.success && data.data.length > 0) {
@@ -74,7 +73,7 @@ export default function CitizenDashboardPage() {
   async function fetchRequests() {
     try {
       const res = await fetch(`${API_BASE_URL}/house-owner/pickup-requests`, {
-        headers: { Authorization: `Bearer ${token}` },
+        headers: { Authorization: `Bearer ${tokenStore.getToken()}` },
       });
       const data = await res.json();
       if (data.success) {
@@ -97,7 +96,7 @@ export default function CitizenDashboardPage() {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
+          Authorization: `Bearer ${tokenStore.getToken()}`,
         },
         body: JSON.stringify({
           houseId: selectedHouseId,
@@ -134,7 +133,7 @@ export default function CitizenDashboardPage() {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
+          Authorization: `Bearer ${tokenStore.getToken()}`,
         },
         body: JSON.stringify({ description: aiInput }),
       });

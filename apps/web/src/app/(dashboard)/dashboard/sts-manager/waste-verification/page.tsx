@@ -22,20 +22,20 @@ export default async function STSWasteVerificationPage() {
             { header: 'Verification ID', accessorKey: 'id' },
             { header: 'Van ID', accessorKey: 'vanId' },
             { header: 'Driver', accessorKey: 'driverName' },
-            { header: 'Reported', cell: (row) => `${row.reportedKg} kg` },
-            { header: 'Actual Scale', cell: (row) => `${row.actualKg} kg` },
+            { header: 'Reported', cell: (row: any) => `${row.reportedKg} kg` },
+            { header: 'Actual Scale', cell: (row: any) => `${row.actualKg} kg` },
             {
               header: 'Difference',
-              cell: (row) => (
+              cell: (row: any) => (
                 <span className={`font-bold ${row.differenceKg !== 0 ? 'text-rose-600' : 'text-emerald-600'}`}>
                   {row.differenceKg > 0 ? `+${row.differenceKg}` : row.differenceKg} kg
                 </span>
               ),
             },
-            { header: 'Status', cell: (row) => <StatusBadge status={row.verificationStatus} /> },
+            { header: 'Status', cell: (row: any) => <StatusBadge status={row.verificationStatus} /> },
           ]}
           data={data.recentWasteVerifications}
-          keyExtractor={(row) => row.id}
+          keyExtractor={(row: any) => row.id}
         />
       </SectionCard>
     </div>

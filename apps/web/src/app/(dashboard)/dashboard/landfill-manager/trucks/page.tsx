@@ -20,15 +20,15 @@ export default async function LandfillTrucksPage() {
         <DataTable
           columns={[
             { header: 'Truck ID', accessorKey: 'truckId' },
-            { header: 'Capacity', cell: (row) => `${row.capacityTons} Tons` },
-            { header: 'Current Load', cell: (row) => `${row.currentLoadTons} Tons` },
+            { header: 'Capacity', cell: (row: any) => `${row.capacityTons} Tons` },
+            { header: 'Current Load', cell: (row: any) => `${row.currentLoadTons} Tons` },
             { header: 'Location', accessorKey: 'currentLocation' },
-            { header: 'Driving Hrs Used', cell: (row) => `${row.drivingHoursUsed} / 8.0 hrs` },
-            { header: 'Fuel Consumption', cell: (row) => `${row.estimatedFuelLiters} L` },
-            { header: 'Status', cell: (row) => <StatusBadge status={row.status} /> },
+            { header: 'Driving Hrs Used', cell: (row: any) => `${row.drivingHoursUsed} / 8.0 hrs` },
+            { header: 'Fuel Consumption', cell: (row: any) => `${row.estimatedFuelLiters} L` },
+            { header: 'Status', cell: (row: any) => <StatusBadge status={row.status} /> },
           ]}
           data={data.truckFleet}
-          keyExtractor={(row) => row.truckId}
+          keyExtractor={(row: any) => row.truckId}
         />
       </SectionCard>
     </div>

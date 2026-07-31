@@ -13,6 +13,7 @@ const ROLE_LABELS: Record<UserRole, { label: string; bg: string; text: string }>
   LANDFILL_MANAGER: { label: 'Landfill Manager', bg: 'bg-indigo-100', text: 'text-indigo-800' },
   AREA_HEAD: { label: 'Area Head', bg: 'bg-blue-100', text: 'text-blue-800' },
   MAYOR: { label: 'Mayor / Admin', bg: 'bg-rose-100', text: 'text-rose-800' },
+  TRUCK_DRIVER: { label: 'Truck Driver (Motorized)', bg: 'bg-cyan-100', text: 'text-cyan-800' },
 };
 
 export const RoleBadge: React.FC<RoleBadgeProps> = ({ role, className = '' }) => {

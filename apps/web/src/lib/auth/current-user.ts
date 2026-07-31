@@ -52,6 +52,14 @@ export const MOCK_USERS: Record<UserRole, CurrentUser> = {
     areaName: 'Dhaka North City Corporation',
     avatarUrl: 'https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?w=150',
   },
+  TRUCK_DRIVER: {
+    id: 'user-7',
+    name: 'Alamgir Hossain (Heavy Truck Driver)',
+    phone: '01800000007',
+    role: 'TRUCK_DRIVER',
+    areaName: 'Aminbazar Dump Truck Fleet',
+    assignedAssetName: 'TRUCK-HD-101 (30 Ton Dump Truck)',
+  },
 };
 
 // Change this value to switch demo user role across the frontend dashboard
